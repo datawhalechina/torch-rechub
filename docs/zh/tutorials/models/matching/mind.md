@@ -1,270 +1,165 @@
 ---
-title: MIND 使用示例
-description: 用 MIND 为每个用户生成多个兴趣向量，并合并各个向量找到的电影
+title: MIND 多兴趣召回实战
+description: 基于 MovieLens-1M 训练 MIND 胶囊网络动态路由模型，实现多兴趣向量检索与候选归并评估
 ---
 
-# MIND 使用示例
+# MIND 多兴趣召回实战
 
-## 1. 模型简介与适用场景
+单向量双塔模型（如 `DSSM`、`YouTubeDNN`）强制将用户的所有历史行为挤压进单个低维向量，当用户同时拥有“硬核科幻”与“亲子动画”等跨度较大的多元偏好时，均值化的中心向量反而可能落在两类兴趣之间的空白地带。
 
-一个人可能喜欢科幻片，也可能常看喜剧。MIND 会从同一个人的观影记录里提取多个兴趣向量，每个向量都能单独到片库里找电影。这些向量是从数据里学出来的，训练时无需给兴趣起名或打标签。
+**MIND（Multi-Interest Network with Dynamic Routing）** 引入**胶囊网络动态路由（Dynamic Routing Capsule Network）**，将用户的变长行为序列自适应聚类为 `interest_num`（记为 $K$）个兴趣胶囊，在推理阶段为每位用户输出 **`(K, embed_dim)` 多兴趣表征矩阵**，支持分路检索后再归并候选。
 
-**论文**: [Multi-Interest Network with Dynamic Routing for Recommendation at Tmall](https://arxiv.org/pdf/1904.08030v1)
-
-### 模型结构
-
-> **注意**: 由于 MIND 内部使用动态路由胶囊网络，torchview 暂时无法自动追踪其计算图，因此未提供架构可视化图。
-
-- **Embedding Layer**: 编码用户属性和历史行为序列
-- **Capsule Network (Dynamic Routing)**: 从行为序列中提取多个兴趣向量
-- **User Representation**: 多个兴趣向量（而非一个），维度为 `[batch_size, interest_num, embed_dim]`
-- **训练方式**: List-wise (Softmax)，与 YoutubeDNN 类似
-
-### List-wise 前向输出
-
-在 `mode=2` 的 list-wise 训练中，`neg_item_feature` 会提供每条样本的负样本集合，`item_tower` 返回候选物品向量：
-
-```text
-item_embedding: [batch_size, 1 + n_neg_items, embed_dim]
-```
-
-MIND 会先使用正样本物品从多个用户兴趣向量中选择最相关的 `best_interest_emb`：
-
-```text
-best_interest_emb: [batch_size, 1, embed_dim]
-```
-
-然后对每个候选物品计算内积，输出 sampled softmax 所需的 logits：
-
-```text
-y = (best_interest_emb * item_embedding).sum(dim=-1)
-y: [batch_size, 1 + n_neg_items]
-```
-
-这里必须沿 embedding 维度 `dim=-1` 求和，不能沿候选物品维度求和。`MatchTrainer(mode=2)` 使用 `CrossEntropyLoss`，因此 `y_train = 0` 表示第 0 个候选物品是正样本。
-
-训练时，模型用正样本电影选出一个兴趣向量来打分。为用户推荐时还没有目标电影，所以要分别用各个兴趣向量检索候选。第 5 节给出了合并结果的写法。
+**原论文**：[Multi-Interest Network with Dynamic Routing for Recommendation at Tmall (CIKM 2019)](https://arxiv.org/abs/1904.08030)
 
 ---
 
-## 2. 数据准备与预处理
+## 一、多兴趣训练与在线归并机制
 
-使用 **MovieLens-1M** 数据集，与 DSSM/YoutubeDNN 的数据处理方式一致，采用 `mode=2` (list-wise) 构建训练数据。
+1. **序列保留与填充方式**：
+   胶囊路由层需要逐位置读取定长历史物品序列（长度为 `max_length`），因此 `history_features` 必须设置 **`pooling="concat"`**；配合 `gen_model_input(..., padding="post", truncating="post")` 生成定长序列。
+2. **训练期标签感知选择与推理期多向量输出**：
+   - 训练阶段（`mode=2`）：模型利用目标正样本与 $K$ 个兴趣胶囊计算点积，自动激活匹配度最高的兴趣胶囊与候选集计算温度缩放交叉熵；
+   - 推理阶段（`mode="user"`）：`trainer.inference_embedding` 输出三维张量 **`(N_users, K, D)`**。在线检索时可将前两维展平为 `(N_users * K, D)` 一次性批量查询 Faiss 索引，再对同一用户不同兴趣召回的候选按最高相似度合并去重，截取全局 Top-K。
+3. **可选动态活跃胶囊数（`dynamic_interest`）**：
+   设 `dynamic_interest=True` 时，模型会按论文公式 $K'_u = \max(1, \min(K, \lfloor \log_2 |I_u| \rfloor))$ 为短历史用户将多余胶囊置零（可通过 `model.active_interest_mask(x)` 获取有效掩码跳过零向量查询）。
+
+---
+
+## 二、端到端多兴趣训练与归并检索代码
+
+先确保已安装 Faiss（`uv sync --extra faiss`），在**仓库根目录**下运行以下完整脚本：
 
 ```python
+import collections
+import os
 import numpy as np
 import pandas as pd
 import torch
 from sklearn.preprocessing import LabelEncoder
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.basic.metric import topk_metrics
+from torch_rechub.models.matching import MIND
+from torch_rechub.serving import builder_factory
+from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
 from torch_rechub.utils.match import gen_model_input, generate_seq_feature_match
 
+torch.manual_seed(2022)
+save_dir = "./saved/mind_ml"
+os.makedirs(save_dir, exist_ok=True)
+
+# 1. 加载 MovieLens 样本并完成 ID 编码
+seq_max_len = 50
+interest_num = 4
+emb_dim = 16
+
 data = pd.read_csv("examples/matching/data/ml-1m/ml-1m_sample.csv")
-data["cate_id"] = data["genres"].apply(lambda x: x.split("|")[0])
+data["cate_id"] = data["genres"].apply(lambda s: s.split("|")[0])
 
-sparse_features = ['user_id', 'movie_id', 'gender', 'age', 'occupation', 'zip', 'cate_id']
 user_col, item_col = "user_id", "movie_id"
+sparse_cols = ["user_id", "movie_id", "gender", "age", "occupation", "zip", "cate_id"]
 
+raw_id_maps = {}
 feature_max_idx = {}
-for feature in sparse_features:
+for col in sparse_cols:
     lbe = LabelEncoder()
-    data[feature] = lbe.fit_transform(data[feature]) + 1
-    feature_max_idx[feature] = data[feature].max() + 1
+    data[col] = lbe.fit_transform(data[col]) + 1
+    feature_max_idx[col] = int(data[col].max()) + 1
+    if col in (user_col, item_col):
+        raw_id_maps[col] = dict(enumerate(lbe.classes_, start=1))
 
-user_profile = data[["user_id", "gender", "age", "occupation", "zip"]].drop_duplicates("user_id")
-item_profile = data[["movie_id", "cate_id"]].drop_duplicates("movie_id")
+user_cols = ["user_id", "gender", "age", "occupation", "zip"]
+user_profile = data[user_cols].drop_duplicates("user_id")
+item_profile = data[["movie_id"]].drop_duplicates("movie_id").reset_index(drop=True)
 
-# mode=2: list-wise 训练
+# 2. 构建 List-wise (mode=2) 样本
 df_train, df_test = generate_seq_feature_match(
-    data, user_col, item_col, time_col="timestamp",
-    item_attribute_cols=[], sample_method=1, mode=2, neg_ratio=3, min_item=0
+    data, user_col=user_col, item_col=item_col, time_col="timestamp",
+    item_attribute_cols=[], sample_method=1, mode=2, neg_ratio=5, min_item=0,
 )
-
-x_train = gen_model_input(df_train, user_profile, user_col, item_profile, item_col, seq_max_len=50, padding="post", truncating="post")
-y_train = np.array([0] * df_train.shape[0])
-x_test = gen_model_input(df_test, user_profile, user_col, item_profile, item_col, seq_max_len=50, padding="post", truncating="post")
-```
-
-### 定义特征
-
-```python
-user_cols = ['user_id', 'gender', 'age', 'occupation', 'zip']
-
-user_features = [
-    SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16)
-    for name in user_cols
-]
-
-# 历史行为序列
-history_features = [
-    SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"],
-                    embed_dim=16, pooling="concat", shared_with="movie_id")
-]
-
-# 正样本物品特征
-item_features = [
-    SparseFeature("movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=16)
-]
-
-# 负样本物品特征
-neg_item_feature = [
-    SequenceFeature("neg_items", vocab_size=feature_max_idx["movie_id"],
-                    embed_dim=16, pooling="concat", shared_with="movie_id")
-]
-
+x_train = gen_model_input(
+    df_train, user_profile, user_col, item_profile, item_col,
+    seq_max_len=seq_max_len, padding="post", truncating="post",
+)
+y_train = np.zeros(len(df_train), dtype=np.int64)
+x_test = gen_model_input(
+    df_test, user_profile, user_col, item_profile, item_col,
+    seq_max_len=seq_max_len, padding="post", truncating="post",
+)
 all_item = df_to_dict(item_profile)
-test_user = x_test
+
+# 3. 声明特征与实例化 MIND
+user_features = [SparseFeature(col, vocab_size=feature_max_idx[col], embed_dim=emb_dim) for col in user_cols]
+history_features = [
+    SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim,
+                    pooling="concat", shared_with="movie_id", padding_idx=0)
+]
+item_features = [SparseFeature("movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim, padding_idx=0)]
+neg_item_feature = [
+    SequenceFeature("neg_items", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim,
+                    pooling="concat", shared_with="movie_id", padding_idx=0)
+]
 
 dg = MatchDataGenerator(x=x_train, y=y_train)
-train_dl, test_dl, item_dl = dg.generate_dataloader(test_user, all_item, batch_size=2048, num_workers=0)
-```
-
----
-
-## 3. 模型配置与参数说明
-
-### 3.1 创建模型
-
-```python
-from torch_rechub.models.matching import MIND
+train_dl, test_user_dl, item_dl = dg.generate_dataloader(x_test, all_item, batch_size=256, num_workers=0)
 
 model = MIND(
     user_features=user_features,
     history_features=history_features,
     item_features=item_features,
     neg_item_feature=neg_item_feature,
-    max_length=50,          # 最大序列长度
-    temperature=0.02,       # 仅批内交叉熵使用
-    interest_num=4           # 兴趣向量数量
-)
-```
-
-### 3.2 参数详解
-
-| 参数 | 类型 | 说明 | 建议值 |
-|------|------|------|--------|
-| `user_features` | `list[Feature]` | 用户侧特征 | 用户属性 |
-| `history_features` | `list[Feature]` | 用户历史行为序列（`pooling="concat"`） | |
-| `item_features` | `list[Feature]` | 正样本物品特征 | |
-| `neg_item_feature` | `list[Feature]` | 负样本物品特征 | |
-| `max_length` | `int` | 最大序列长度 | 50 |
-| `temperature` | `float` | 批内交叉熵使用的温度。本页 `mode=2` 的前向计算直接使用内积 | 批内采样时使用 |
-| `interest_num` | `int` | 提取的兴趣向量数量 | 4 ~ 8 |
-
-本例设 `interest_num=4`。一位用户会得到 4 个向量，每个向量的长度与电影向量一致。
-
----
-
-## 4. 训练过程与代码示例
-
-```python
-import os
-from torch_rechub.trainers import MatchTrainer
-
-torch.manual_seed(2022)
-save_dir = "./saved/mind/"
-os.makedirs(save_dir, exist_ok=True)
-
-trainer = MatchTrainer(
-    model,
-    mode=2,                          # list-wise
-    optimizer_params={"lr": 1e-4, "weight_decay": 1e-6},
-    n_epoch=10,
-    device="cpu",
-    model_path=save_dir
+    max_length=seq_max_len,
+    interest_num=interest_num,
+    temperature=0.02,
+    dynamic_interest=False,
 )
 
+trainer = MatchTrainer(model, mode=2, optimizer_params={"lr": 1e-3}, n_epoch=5, device="cpu", model_path=save_dir)
 trainer.fit(train_dl)
+
+# 4. 提取用户多兴趣张量 [N_users, K, D] 与物品表征 [N_items, D]
+user_multi_emb = trainer.inference_embedding(model, mode="user", data_loader=test_user_dl, model_path=save_dir)
+item_emb = trainer.inference_embedding(model, mode="item", data_loader=item_dl, model_path=save_dir)
+print(f"用户多兴趣向量形状: {user_multi_emb.shape}, 物品向量形状: {item_emb.shape}")
+
+# 5. 多兴趣分路检索并按同一物品最高相似度（Max-Aggregation）归并取全局 Top-10
+topk = 10
+n_users, k_caps, dim = user_multi_emb.shape
+flat_queries = user_multi_emb.reshape(n_users * k_caps, dim).cpu().float()
+
+user_map, item_map = raw_id_maps[user_col], raw_id_maps[item_col]
+builder = builder_factory("faiss", index_type="Flat", metric="IP")
+
+pred_dict = {}
+with builder.from_embeddings(item_emb.cpu().float()) as indexer:
+    row_ids, scores = indexer.query(flat_queries, top_k=topk)
+    row_ids = row_ids.reshape(n_users, k_caps, topk).numpy()
+    scores = scores.reshape(n_users, k_caps, topk).numpy()
+
+    for u_idx, enc_uid in enumerate(x_test[user_col]):
+        item_best_score = collections.defaultdict(lambda: -float("inf"))
+        for k_idx in range(k_caps):
+            for r_id, sc in zip(row_ids[u_idx, k_idx], scores[u_idx, k_idx]):
+                if r_id < 0:
+                    continue
+                raw_mid = item_map[all_item[item_col][r_id]]
+                if sc > item_best_score[raw_mid]:
+                    item_best_score[raw_mid] = float(sc)
+        ranked_items = sorted(item_best_score.keys(), key=item_best_score.get, reverse=True)[:topk]
+        pred_dict[user_map[enc_uid]] = ranked_items
+
+gt_df = pd.DataFrame({
+    user_col: pd.Series(x_test[user_col]).map(user_map),
+    item_col: pd.Series(x_test[item_col]).map(item_map),
+})
+ground_truth = gt_df.groupby(user_col)[item_col].apply(list).to_dict()
+print(topk_metrics(y_true=ground_truth, y_pred=pred_dict, topKs=[5, 10]))
 ```
 
 ---
 
-## 5. 模型评估与结果分析
+## 三、延伸对比建议
 
-```python
-# 生成向量
-# MIND 的用户侧不是单个向量，而是多个兴趣向量
-user_embedding = trainer.inference_embedding(
-    model=model, mode="user", data_loader=test_dl, model_path=save_dir
-)
-item_embedding = trainer.inference_embedding(
-    model=model, mode="item", data_loader=item_dl, model_path=save_dir
-)
-
-# MIND 的 user_embedding shape: [n_users, interest_num, embed_dim]
-print(f"User Embedding shape: {user_embedding.shape}")
-print(f"Item Embedding shape: {item_embedding.shape}")
-```
-
-> **注意**: MIND 的 User Embedding 是 3D 的 `[n_users, interest_num, embed_dim]`，在向量检索时需要对每个兴趣向量分别检索，然后合并去重。
-
-### 向量检索
-
-对每个有效兴趣向量分别检索，按 Annoy 距离从小到大合并。同一电影只保留最近的位置。下面用第一个用户的留出电影检查 Hit@10。
-
-```python
-from torch_rechub.utils.match import Annoy
-
-index = Annoy(n_trees=10)
-index.fit(item_embedding)
-candidates = []
-for interest in user_embedding[0]:
-    if interest.norm().item() > 0:
-        rows, distances = index.query(interest, n=10)
-        candidates.extend(zip(rows, distances))
-
-candidates.sort(key=lambda pair: pair[1])
-rows = list(dict.fromkeys(row for row, _ in candidates))[:10]
-movie_ids = all_item["movie_id"][rows]
-print("Hit@10", int(test_user["movie_id"][0] in movie_ids))
-```
-
-仓库脚本对全部用户评估，并用同版词表还原原始物品 ID。
-
-## 6. 参数调优建议
-
-调大 `interest_num` 时，每位用户需要查询的向量也会增多。可先保留 4 个，用同一份留出的电影记录比较 Hit@10 和每位用户的查询时间，再决定是否增加。若改历史长度，数据处理的 `seq_max_len` 和模型的 `max_length` 要一起改。
-
-## 7. 常见问题与解决方案
-
-### 为什么同一部电影会被找到两次？
-
-两个兴趣向量可能查到同一部电影。第 5 节先按距离合并结果，再为每部电影保留距离最近的一次。这样一部电影只会占用一个推荐位。
-
----
-
-## 8. 模型可视化限制
-
-项目的可视化工具需要先安装 `pip install "torch-rechub[visualization]"` 和系统 Graphviz。不过，当前 MIND 的动态路由循环不能被 `torchview` 稳定追踪，因此不要直接对 MIND 调用 `visualize_model()`；本页只保留前文的结构与张量形状说明。
-
----
-
-## 9. ONNX 导出
-
-先安装 ONNX 可选依赖：
-
-```bash
-pip install "torch-rechub[onnx]"
-```
-
-动态路由会按示例输入的序列长度参与追踪，导出后务必用真实输入验证输出。最小导出方式如下：
-
-```python
-from torch_rechub.utils.onnx_export import ONNXExporter
-exporter = ONNXExporter(model, device="cpu")
-exporter.export("mind_user_tower.onnx", mode="user")
-exporter.export("mind_item_tower.onnx", mode="item")
-```
-
----
-
-## 运行仓库示例
-
-从仓库根目录执行。脚本会保存映射和权重，并评估召回列表。
-
-```bash
-cd examples/matching
-uv run --extra annoy python run_ml_mind.py --epoch 1 --device cpu
-```
+- 若想免去迭代路由开销，可使用自注意力模型 `ComirecSA`。`ComirecDR` 同样使用动态路由，默认迭代三次（用法对比见[召回模型库](/zh/models/matching)）。
+- 在全量 MovieLens-1M 上十种召回模型的横向评测指标可参考 [Benchmark 基准评测](/zh/tools/benchmark)。

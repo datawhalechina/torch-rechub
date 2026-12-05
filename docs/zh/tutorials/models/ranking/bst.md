@@ -1,240 +1,113 @@
 ---
-title: BST 使用示例
-description: 用 BST 把候选商品接入用户的行为序列，并计算点击概率
+title: BST Transformer 排序实战
+description: 基于 Amazon Electronics 样本详解 BST 行为序列拼接、位置编码、多头整除约束与训练流程
 ---
 
-# BST 使用示例
+# BST Transformer 排序实战
 
-## 1. 模型简介与适用场景
+**BST（Behavior Sequence Transformer）** 将自注意力机制引入精排点击率预估：不同于 `DIEN` 顺序逐步递归的 GRU/AUGRU，BST 将用户的历史行为序列与当前候选物品拼接为长度为 `T + 1` 的统一序列，叠加位置编码后通过多层 `TransformerEncoder` 并行建模任意两个行为之间（以及历史行为与当前候选物品之间）的高阶共现关系。
 
-BST 把候选商品接在用户的浏览历史末尾，一起送入 Transformer。最后一个位置的输出就包含了候选商品和这段历史的关系。模型再结合用户特征，给这次候选打一个点击分数。
-
-**论文**: [Behavior Sequence Transformer for E-commerce Recommendation in Alibaba](https://arxiv.org/pdf/1905.06874)
-
-### 模型结构
-
-例如，若输入有 3 个历史位置，候选商品就占第 4 个位置。Transformer 可以在这些位置之间计算注意力，补齐的历史位置会被遮住。
+**原论文**：[Behavior Sequence Transformer for E-commerce Recommendation in Alibaba (DLP-KDD 2019)](https://arxiv.org/abs/1905.06874)
 
 ---
 
-## 2. 数据准备与预处理
+## 一、核心维度与序列长度约束
 
-BST 的数据准备流程与 DIN/DIEN 一致，使用 Amazon Electronics 数据集。
+在 `BST` 的前向计算中，每个时间步会将所有历史属性字段（如物品 ID + 类目 ID）沿特征维拼接为单个时间步向量：
+
+1. **历史与候选总维度相等**：`sum(f.embed_dim for f in history_features)` **必须等于** `sum(f.embed_dim for f in target_features)`（记为 `D_item`），否则候选商品向量无法追加到历史序列末尾。
+2. **多头注意力整除约束**：拼接后的单步维度 `D_item` **必须能被注意力头数 `nhead` 整除**（例如 `item_id` 8 维 + `cate_id` 8 维 = `16` 维，则 `nhead` 可选 `1`、`2`、`4`、`8`、`16`）。
+3. **位置编码长度上限 `max_seq_len`**：由于末尾追加了 1 个目标候选位置，输入 Transformer 的实际序列长度为 `T + 1`。若 `generate_seq_feature` 的 `max_len=50`，则 `max_seq_len` **至少应设为 `51`**。
+
+---
+
+## 二、端到端完整训练代码
+
+请在**仓库根目录**下执行以下完整代码：
 
 ```python
+import os
 import pandas as pd
 import torch
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.ranking import BST
+from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
 
-data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+torch.manual_seed(2022)
+save_dir = "./saved/bst_amazon"
+os.makedirs(save_dir, exist_ok=True)
 
-train, val, test = generate_seq_feature(
-    data=data, user_col="user_id", item_col="item_id",
-    time_col="time", item_attribute_cols=["cate_id"]
+# 1. 加载 Amazon Electronics 样本并构建最大长度 max_len=50 的历史序列
+max_hist_len = 50
+data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+train_df, val_df, test_df = generate_seq_feature(
+    data=data,
+    user_col="user_id",
+    item_col="item_id",
+    time_col="time",
+    item_attribute_cols=["cate_id"],
+    max_len=max_hist_len,
 )
 
-n_users = data["user_id"].max()
-n_items = data["item_id"].max()
-n_cates = data["cate_id"].max()
+n_users = int(data["user_id"].max())
+n_items = int(data["item_id"].max())
+n_cates = int(data["cate_id"].max())
 
-# features 只是用户画像/上下文；历史与目标特征另行配对
+# 2. 声明特征：D_item = 8 + 8 = 16，与 target_features 总维度相等，且可被 nhead=4 整除
 features = [
-    SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)
+    SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8),
 ]
 target_features = [
-    SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8),
-    SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8)
+    SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
+    SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
 ]
 history_features = [
     SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8,
-                    pooling="concat", shared_with="target_item_id"),
+                    pooling="concat", shared_with="target_item_id", padding_idx=0),
     SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8,
-                    pooling="concat", shared_with="target_cate_id")
+                    pooling="concat", shared_with="target_cate_id", padding_idx=0),
 ]
 
-# DataLoader
-train_dict, val_dict, test_dict = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-train_y = train_dict.pop("label")
-val_y = val_dict.pop("label")
-test_y = test_dict.pop("label")
+# 3. 准备 DataLoader
+train_x, val_x, test_x = df_to_dict(train_df), df_to_dict(val_df), df_to_dict(test_df)
+train_y, val_y, test_y = train_x.pop("label"), val_x.pop("label"), test_x.pop("label")
 
-dg = DataGenerator(train_dict, train_y)
+dg = DataGenerator(train_x, train_y)
 train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=val_dict, y_val=val_y, x_test=test_dict, y_test=test_y, batch_size=4096
+    x_val=val_x, y_val=val_y, x_test=test_x, y_test=test_y, batch_size=512
 )
-```
 
----
-
-## 3. 模型配置与参数说明
-
-### 3.1 创建模型
-
-```python
-from torch_rechub.models.ranking import BST
-
+# 4. 构建 BST（内部 FFN 采用论文设定的 LeakyReLU，自动屏蔽全 0 Padding 键位置）
 model = BST(
     features=features,
     history_features=history_features,
     target_features=target_features,
-    mlp_params={"dims": [256, 128]},
-    nhead=8,         # 多头注意力头数；embed_dim 必须能被它整除
-    dropout=0.2,     # Transformer 内部 dropout
-    num_layers=1     # Transformer Encoder 层数
+    mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    nhead=4,
+    dropout=0.2,
+    num_layers=1,                    # 电商短序列通常 1~2 层即可达到最佳性价比
+    max_seq_len=max_hist_len + 1,    # 历史长度 50 + 1 个目标位置 = 51
 )
-```
 
-### 3.2 参数详解
-
-| 参数 | 类型 | 说明 | 建议值 |
-|------|------|------|--------|
-| `features` | `list[Feature]` | 用户画像和上下文特征，不含历史与目标特征 | |
-| `history_features` | `list[Feature]` | 历史行为序列 (pooling=`"concat"`) | |
-| `target_features` | `list[Feature]` | 当前候选物品特征，其 `embed_dim` 总和必须等于历史特征的总和 | |
-| `mlp_params` | `dict` | 顶层预测网络的隐藏层宽度等参数。Transformer 内部的前馈层使用 LeakyReLU | `{"dims": [256, 128]}` |
-| `nhead` | `int` | Transformer 多头注意力头数 | 4 或 8 |
-| `dropout` | `float` | Transformer 内部 dropout | 0.1 ~ 0.3 |
-| `num_layers` | `int` | Transformer Encoder 层数 | 1 ~ 3 |
-
-> **注意**: Transformer 的实际维度是所有历史特征 `embed_dim` 的总和。本例为 `8 + 8 = 16`，因此 `nhead=8` 可用。该总和必须能被 `nhead` 整除，并且必须等于目标特征的维度总和。
-
----
-
-## 4. 训练过程与代码示例
-
-```python
-import os
-from torch_rechub.trainers import CTRTrainer
-
-os.makedirs("./saved/bst", exist_ok=True)
-
-ctr_trainer = CTRTrainer(
+# 5. 训练与评估
+trainer = CTRTrainer(
     model,
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
     n_epoch=5,
-    earlystop_patience=2,
-    device="cpu",
-    model_path="./saved/bst"
+    earlystop_patience=3,
+    device="cpu",  # GPU 环境强烈建议设为 "cuda:0" 以发挥自注意力并行优势
+    model_path=save_dir,
 )
-
-ctr_trainer.fit(train_dl, val_dl)
+trainer.fit(train_dl, val_dl)
+test_auc = trainer.evaluate(trainer.model, test_dl)
+print(f"BST Test ROC-AUC: {test_auc:.4f}")
 ```
 
 ---
 
-## 5. 模型评估与结果分析
+## 三、调参经验
 
-```python
-auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
-```
-
----
-
-## 6. 参数调优建议
-
-本例用一层 Transformer。调整 `nhead` 时先算出每个位置拼接后的向量宽度。例如本例是 16 维，设 `nhead=8`，每个头分到 2 维。调整历史长度时要给序列末尾的候选商品额外留一个位置。
-
----
-
-## 7. 常见问题与解决方案
-
-### Q1: BST 和 DIN 的核心区别？
-- DIN 用 Target Attention 只关注目标物品与历史的关系
-- BST 用 Self-Attention 能捕捉历史物品之间的相互关系（如买了手机壳 → 买了贴膜）
-
-### Q2: 特征维度和 nhead 不匹配导致报错？
-Transformer 要求 `sum(history_feature.embed_dim) % nhead == 0`，而且历史特征与目标特征的维度总和要相等。本例两个历史特征各为 8 维，Transformer 维度是 16。
-
-位置编码最多接收 `max_seq_len` 个位置，输入会把目标接在历史末尾。若历史长度为 50，`max_seq_len` 至少设为 51。
-
-### Q3: BST 线上推理速度如何？
-一次前向计算需要比较序列中的各个位置，序列越长，注意力的计算开销越大。部署前用实际批大小、历史长度和设备测推理耗时。
-
----
-
-## 8. 模型可视化
-
-安装项目的 `visualization` extra 和 Graphviz 后，可以在 Jupyter 查看计算图，也可以将图保存为 PNG。
-
-```python
-from torch_rechub.utils.visualization import visualize_model
-visualize_model(model, save_path="bst_architecture.png", dpi=300)
-```
-
----
-
-## 9. ONNX 导出
-
-```python
-from torch_rechub.utils.onnx_export import ONNXExporter
-exporter = ONNXExporter(model, device="cpu")
-exporter.export("bst.onnx", dynamic_batch=True)
-```
-
----
-
-## 完整代码
-
-```python
-import os
-import pandas as pd
-import torch
-
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
-from torch_rechub.models.ranking import BST
-from torch_rechub.trainers import CTRTrainer
-from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
-
-
-def main():
-    torch.manual_seed(2022)
-    os.makedirs("./saved/bst", exist_ok=True)
-
-    data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
-    train, val, test = generate_seq_feature(
-        data=data, user_col="user_id", item_col="item_id",
-        time_col="time", item_attribute_cols=["cate_id"]
-    )
-    n_users, n_items, n_cates = data["user_id"].max(), data["item_id"].max(), data["cate_id"].max()
-
-    features = [
-        SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)
-    ]
-    target_features = [
-        SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8),
-        SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8)
-    ]
-    history_features = [
-        SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8, pooling="concat", shared_with="target_item_id"),
-        SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8, pooling="concat", shared_with="target_cate_id")
-    ]
-
-    train_dict, val_dict, test_dict = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-    train_y, val_y, test_y = train_dict.pop("label"), val_dict.pop("label"), test_dict.pop("label")
-
-    dg = DataGenerator(train_dict, train_y)
-    train_dl, val_dl, test_dl = dg.generate_dataloader(
-        x_val=val_dict, y_val=val_y, x_test=test_dict, y_test=test_y, batch_size=4096
-    )
-
-    model = BST(
-        features=features, history_features=history_features, target_features=target_features,
-        mlp_params={"dims": [256, 128]}, nhead=8, dropout=0.2, num_layers=1
-    )
-
-    ctr_trainer = CTRTrainer(
-        model, optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
-        n_epoch=2, earlystop_patience=4, device="cpu", model_path="./saved/bst/"
-    )
-    ctr_trainer.fit(train_dl, val_dl)
-
-    auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-    print(f"Test AUC: {auc:.4f}")
-
-
-if __name__ == "__main__":
-    main()
-```
+- **Transformer 层数（`num_layers`）**：原论文实验表明，在已具备浅层特征关联的电商点击序列上，`num_layers=1` 往往优于堆叠 3～4 层（过深易在小规模点击日志上过拟合且显著增加线上推理 RT）。
+- **序列截断长度权衡**：自注意力计算复杂度为 $O(L^2)$，线上精排建议根据用户 P90 行为长度将 `max_len` 控制在 `30 ~ 100` 之间。

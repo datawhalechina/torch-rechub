@@ -1,462 +1,225 @@
 ---
 title: 向量检索封装
-description: Torch-RecHub 向量检索工具
+description: Torch-RecHub 统一 ANN 向量索引接口（Faiss / Annoy / Milvus）选型对比、度量约定与召回评估实践
 ---
 
 # 向量检索封装
 
-双塔模型为每个物品算出一个向量。给用户做召回时，用这个用户的向量查索引，取回最接近的物品。Annoy、Faiss 和 Milvus 都使用下面的 `from_embeddings` 建索引、`query` 查候选，区别主要在索引的保存方式和运行环境。
+在双塔或多兴趣召回链路中，模型训练结束后需要为海量候选物品构建**近似最近邻（Approximate Nearest Neighbor, ANN）**向量索引。`torch_rechub.serving` 通过统一的 **Builder-Indexer 上下文管理器协议**封装了 **Faiss**、**Annoy** 与 **Milvus** 三大主流检索后端，使离线召回评估与线上检索原型可以在不修改查询代码的前提下自由切换底层引擎。
 
-![用物品向量建索引，再按查询返回的行号找回原始电影 ID](/img/diagrams/zh/vector_index_builder_indexer.svg)
-
-## 安装
-
-下面的例子使用 Faiss，在当前 Python 环境运行 `pip install "torch-rechub[faiss]"` 即可。使用 Annoy 或 Milvus 时，安装本页对应后端的依赖。
-
-## 快速开始
-
-先用 1,000 个物品和 10 个用户的随机向量看清输入输出。每个向量都是 64 维，每位用户取 10 个候选，所以 `ids` 和 `scores` 的形状都是 `[10, 10]`。实际召回时，用物品塔和用户塔算出的向量替换随机数。
-
-```python
-import torch
-from torch_rechub.serving import builder_factory
-
-# 准备嵌入向量
-item_embeddings = torch.randn(1000, 64, dtype=torch.float32)  # 1000个物品，64维
-user_embeddings = torch.randn(10, 64, dtype=torch.float32)    # 10个用户，64维
-
-# 创建 Builder 并构建索引
-builder = builder_factory("faiss", index_type="Flat", metric="L2")
-
-with builder.from_embeddings(item_embeddings) as indexer:
-    # 查询 Top-K
-    ids, scores = indexer.query(user_embeddings, top_k=10)
-    # ids 是向量行号。部署时用与 item_embeddings 等长、同序的物品 ID 表还原结果。
-    # 保存索引
-    indexer.save("item.index")
-
-# 加载已有索引
-with builder.from_index_file("item.index") as indexer:
-    ids, scores = indexer.query(user_embeddings, top_k=10)
-```
-
-`ids[0]` 是第一位用户的候选行号。例如行号 7 对应传入 `item_embeddings` 的第 8 行。保存索引时，记得保留一份顺序相同的物品 ID 表，供之后把行号换回原始 ID。[用电影 ID 还原查询结果](/zh/serving/demo)
-
-这里的 `scores` 是 Faiss 的 L2 平方距离，越小越近。改用内积（`IP`）或余弦相似度（`COSINE`）时，分数越大越相似。
-
-## 核心概念
-
-### Builder-Indexer 模式
-
-`builder` 记住后端名称、向量维度和距离度量。调用 `builder.from_embeddings(...)` 后，在 `with` 块里用 `indexer.query(...)` 查询。Annoy 和 Faiss 都可以把这份索引存成文件，下次用 `from_index_file(...)` 重新打开。
-
-### 工厂函数
-
-```python
-from torch_rechub.serving import builder_factory
-
-builder = builder_factory(model, **builder_config)
-```
-
-| 参数               | 类型   | 说明                                             |
-| ------------------ | ------ | ------------------------------------------------ |
-| `model`            | `str`  | 检索后端名称：`"annoy"`、`"faiss"` 或 `"milvus"` |
-| `**builder_config` | `dict` | 传递给具体 Builder 的配置参数                    |
+![用物品塔导出的向量矩阵构建索引，再将查询返回的行号映射回原始业务物品 ID](/img/diagrams/zh/vector_index_builder_indexer.svg)
 
 ---
 
-## Annoy
+## 三大检索后端选型对比
 
-Annoy 适合提前建好索引、把文件部署到本机的召回流程。加载时会将索引文件映射到内存。[Annoy 项目](https://github.com/spotify/annoy)
+| 检索后端 | 可选依赖组 | 存储与运行形态 | 支持的索引结构 | 支持的距离度量 | 典型适用场景 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Faiss** | `faiss` | 进程内内存索引，支持 `.save()` 序列化至单文件 | `"Flat"`、`"HNSW"`、`"IVF"` | `"IP"`（内积）、`"L2"` | 算法实验精确基准（`Flat`）、单机百万/千万级高吞吐召回 |
+| **Annoy** | `annoy` | 基于随机投影森林的静态文件索引，支持 `mmap` 多进程共享内存映射 | 随机投影树森林（`n_trees`） | `"angular"`、`"dot"`、`"euclidean"` | 词表相对静态、多 Worker 进程共享只读本地索引文件的轻量服务 |
+| **Milvus** | `milvus` | 独立分布式向量数据库服务（Client-Server 架构） | `"FLAT"`、`"HNSW"`、`"IVF_FLAT"` | `"COSINE"`、`"IP"`、`"L2"` | 需要实时增删改查、分布式水平扩展的企业级向量数据库集成验证 |
 
-### 后端依赖
-
-```bash
-pip install "torch-rechub[annoy]"
-```
-
-Annoy 包含 C++ 扩展。如果当前平台没有预编译包，Linux/macOS 需要 GCC 或 Clang，Windows 需要 Visual Studio Build Tools。[Windows 安装问题](/zh/community/faq)
-
-### 参数说明
-
-```python
-builder = builder_factory(
-    "annoy",
-    d=64,                    # 向量维度（必需）
-    metric="angular",        # 距离度量
-    n_trees=10,              # 树的数量
-    threads=-1,              # 构建时的线程数
-    searchk=-1,              # 搜索时检查的节点数
-)
-```
-
-| 参数      | 类型  | 默认值      | 说明                                                                  |
-| --------- | ----- | ----------- | --------------------------------------------------------------------- |
-| `d`       | `int` | 必需        | 向量维度                                                              |
-| `metric`  | `str` | `"angular"` | 距离度量：`"angular"`（角距离）、`"euclidean"`（欧氏）、`"dot"`（点积） |
-| `n_trees` | `int` | `10`        | 构建的树数量，越多精度越高但构建越慢                                  |
-| `threads` | `int` | `-1`        | 构建线程数，`-1` 表示使用所有可用核心                                 |
-| `searchk` | `int` | `-1`        | 搜索时检查的节点数，`-1` 表示 `n_trees * top_k`                       |
-
-### 使用示例
-
-```python
-import torch
-from torch_rechub.serving import builder_factory
-
-item_embeddings = torch.randn(1000, 64, dtype=torch.float32)
-user_embeddings = torch.randn(10, 64, dtype=torch.float32)
-
-# 使用 angular 距离，越小越相似
-builder = builder_factory(
-    "annoy",
-    d=64,
-    metric="angular",
-    n_trees=50,
-    searchk=100,
-)
-
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=10)
-    indexer.save("annoy.index")
-    
-print(f"候选物品行号: {ids}")
-print(f"距离: {distances}")
-```
+::: warning 距离度量与分数排序方向
+不同度量标准下，`indexer.query(user_embeddings, top_k)` 返回的第二个张量含义与单调方向不同（但无论哪种度量，返回结果中的第 0 列始终是最相似的 Top-1 候选）：
+- **相似度指标（数值越大越相似）**：Faiss 的 `"IP"`、Annoy 的 `"dot"`、Milvus 的 `"IP"` 与 `"COSINE"`。对于已做 L2 归一化的双塔向量（如 `DSSM`、`YoutubeDNN`、`MIND`），内积 `"IP"` 在数学上严格等于余弦相似度。
+- **距离指标（数值越小越相近）**：Faiss 与 Milvus 的 `"L2"`（平方欧氏距离）、Annoy 的 `"angular"` 与 `"euclidean"`。在多路召回融合重排时，切勿将距离值直接当作正相似度分数相加。
+:::
 
 ---
 
-## FAISS
+## 统一编程模型（Builder-Indexer 模式）
 
-Faiss 可以做精确搜索，也可以用近似索引减少查询时访问的候选数量。Torch-RecHub 的 `FaissBuilder` 在 CPU 上构建和查询索引。[Faiss 项目](https://github.com/facebookresearch/faiss)
-
-### 后端依赖
-
-```bash
-pip install "torch-rechub[faiss]"
-```
-
-### 支持的索引类型
-
-| 索引 | 查询方式 | 什么时候试 |
-| --- | --- | --- |
-| `Flat` | 逐一比较所有物品向量 | 先得到精确结果，作为后面比较召回率的参照 |
-| `HNSW` | 沿索引图访问邻近向量 | 希望缩短查询时间，且内存能容下索引图 |
-| `IVF` | 先聚类，查询时只搜索选中的簇 | 物品库较大，准备好用 `nprobe` 调整搜索范围 |
-
-### 参数说明
-
-#### Flat 索引
-
-```python
-builder = builder_factory(
-    "faiss",
-    index_type="Flat",       # 索引类型
-    metric="L2",             # 距离度量
-)
-```
-
-| 参数         | 类型  | 默认值   | 说明                                         |
-| ------------ | ----- | -------- | -------------------------------------------- |
-| `index_type` | `str` | `"Flat"` | 索引类型                                     |
-| `metric`     | `str` | `"L2"`   | 距离度量：`"L2"`（欧氏距离）、`"IP"`（内积） |
-
-#### HNSW 索引
-
-```python
-builder = builder_factory(
-    "faiss",
-    index_type="HNSW",
-    metric="L2",
-    m=32,                    # 每个节点的最大邻居数
-    efSearch=50,             # 搜索时的候选节点数
-)
-```
-
-| 参数       | 类型  | 默认值 | 说明                                   |
-| ---------- | ----- | ------ | -------------------------------------- |
-| `m`        | `int` | `32`   | 每个节点的最大邻居数，越大精度越高     |
-| `efSearch` | `int` | `None` | 搜索时的候选节点数，越大精度越高但越慢 |
-
-#### IVF 索引
-
-```python
-builder = builder_factory(
-    "faiss",
-    index_type="IVF",
-    metric="L2",
-    nlists=100,              # 聚类中心数量
-    nprobe=10,               # 搜索时访问的聚类数
-)
-```
-
-| 参数     | 类型  | 默认值 | 说明                                          |
-| -------- | ----- | ------ | --------------------------------------------- |
-| `nlists` | `int` | `100`  | 聚类中心数量，建议为 `sqrt(n)` 到 `4*sqrt(n)` |
-| `nprobe` | `int` | `None` | 搜索时访问的聚类数，越大精度越高但越慢        |
-
-### 使用示例
+所有后端均通过工厂函数 `builder_factory(backend, **config)` 实例化：
+1. `builder` 持有索引结构参数与距离度量配置；
+2. 通过 `with builder.from_embeddings(item_embeddings) as indexer:`（或从本地磁盘文件 `builder.from_index_file(path)`）进入上下文，获取就绪的 `BaseIndexer` 实例；
+3. 调用 `ids, scores = indexer.query(user_embeddings, top_k=K)` 执行批量检索。
 
 ```python
 import torch
 from torch_rechub.serving import builder_factory
 
-item_embeddings = torch.randn(10000, 128, dtype=torch.float32)
-user_embeddings = torch.randn(100, 128, dtype=torch.float32)
+# 模拟 1000 个候选物品与 10 个查询用户的 64 维表征向量
+item_embeddings = torch.nn.functional.normalize(torch.randn(1000, 64), p=2, dim=1)
+user_embeddings = torch.nn.functional.normalize(torch.randn(10, 64), p=2, dim=1)
 
-# 使用 HNSW 索引
-builder = builder_factory(
+builder = builder_factory("faiss", index_type="Flat", metric="IP")
+
+# 构建索引、批量查询 Top-10 并持久化至本地文件
+with builder.from_embeddings(item_embeddings) as indexer:
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
+    indexer.save("item_flat.index")
+
+# 从磁盘重新加载索引直接查询
+with builder.from_index_file("item_flat.index") as indexer:
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
+```
+
+::: info 索引行号与原始业务 ID 映射
+`indexer.query` 返回的 `row_ids`（形状 `(n_users, top_k)`，类型 `int64`）中的有效值是候选向量在传入 `item_embeddings` 时的 **0-based 矩阵行号**（例如 `7` 代表 `item_embeddings[7]`）。保存索引时同步保存一份等长同序的原始物品 ID 数组。Faiss 找到的候选不足 `top_k` 时会用 `-1` 补位，过滤这些行号后再还原业务物品 ID（详见[端到端推理与检索校验](/zh/serving/demo)）。
+:::
+
+---
+
+## 各后端详细参数与示例
+
+### 1. Faiss
+
+安装依赖：`pip install "torch-rechub[faiss]"`（或 `uv sync --extra faiss`）。
+
+| 参数 | 类型 | 默认值 | 适用索引 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `index_type` | `str` | `"Flat"` | 全部 | `"Flat"`（精确暴力搜索）、`"HNSW"`（分层导航小世界图）、`"IVF"`（倒排聚类索引） |
+| `metric` | `str` | `"L2"` | 全部 | `"L2"`（平方欧氏距离）或 `"IP"`（内积，推荐用于 L2 归一化向量） |
+| `m` | `int` | `32` | 仅 `"HNSW"` | 图中每个节点的最大邻居连接数，越大召回精度越高、内存开销越大 |
+| `efSearch` | `int \| None` | `None` | 仅 `"HNSW"` | 查询阶段遍历的候选节点队列深度，越大精度越高、耗时越长 |
+| `nlists` | `int` | `100` | 仅 `"IVF"` | 倒排聚类中心簇数（通常设为 $\sqrt{N} \sim 4\sqrt{N}$，训练样本数需不少于聚类数） |
+| `nprobe` | `int \| None` | `None` | 仅 `"IVF"` | 查询阶段扫描的邻近聚类簇数，用于调节召回率与延迟的折中 |
+
+```python
+from torch_rechub.serving import builder_factory
+
+# HNSW 图索引配置示例
+hnsw_builder = builder_factory(
     "faiss",
     index_type="HNSW",
-    metric="IP",  # 内积，适合归一化后的向量
+    metric="IP",
     m=32,
     efSearch=64,
 )
 
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=20)
-    indexer.save("faiss_hnsw.index")
+# IVF 倒排索引配置示例
+ivf_builder = builder_factory(
+    "faiss",
+    index_type="IVF",
+    metric="IP",
+    nlists=100,
+    nprobe=10,
+)
 ```
 
 ---
 
-## Milvus
+### 2. Annoy
 
-已有运行中的 Milvus 服务时，可以用同样的 `query` 接口测试服务端的索引。下面的示例会创建一个临时集合（collection），退出 `with` 时删除。[Milvus 项目](https://milvus.io/)
+安装依赖：`pip install "torch-rechub[annoy]"`（Windows 环境若缺少预编译包触发 C++ 源码编译报错，请参考[常见问题解答](/zh/community/faq)安装 Visual C++ Build Tools）。
 
-### 后端依赖与服务
-
-```bash
-pip install "torch-rechub[milvus]"
-```
-
-上面的命令安装 Python 客户端。还没有服务时，先按 Milvus 的安装文档启动 Standalone 并确认能够连接，再运行查询示例。[Milvus Docker 安装文档](https://milvus.io/docs/install_standalone-docker.md)
-
-### 支持的索引类型
-
-| 索引类型   | 说明         | 适用场景             |
-| ---------- | ------------ | -------------------- |
-| `FLAT`     | 暴力搜索     | 小规模数据，精确结果 |
-| `HNSW`     | 基于图的索引 | 中等规模，高召回率   |
-| `IVF_FLAT` | 倒排索引     | 大规模数据           |
-
-### 参数说明
-
-#### FLAT 索引
+| 参数 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `d` | `int` | 必填 | 向量维度（必须与 `embeddings.shape[1]` 一致） |
+| `metric` | `str` | `"angular"` | `"angular"`（角距离）、`"euclidean"`（欧氏距离）或 `"dot"`（内积） |
+| `n_trees` | `int` | `10` | 构建的随机投影树数量；树越多召回率越高，索引体积与构建耗时相应增加 |
+| `threads` | `int` | `-1` | 构建索引时的并行线程数，`-1` 表示自动使用全部可用 CPU 核心 |
+| `searchk` | `int` | `-1` | 查询时最多检查的树节点数，`-1` 表示采用默认值 `n_trees * top_k` |
 
 ```python
-builder = builder_factory(
-    "milvus",
-    d=64,                    # 向量维度（必需）
-    index_type="FLAT",
-    metric="COSINE",         # 默认距离度量
-)
-```
-
-| 参数     | 类型  | 默认值 | 说明                                 |
-| -------- | ----- | ------ | ------------------------------------ |
-| `d`      | `int` | 必需   | 向量维度                             |
-| `metric` | `str` | `"COSINE"` | 距离度量：`"L2"`、`"IP"`、`"COSINE"` |
-
-#### HNSW 索引
-
-```python
-builder = builder_factory(
-    "milvus",
-    d=64,
-    index_type="HNSW",
-    metric="COSINE",
-    m=30,                    # 每个节点的最大邻居数
-    ef=50,                   # 搜索时的候选节点数
-)
-```
-
-| 参数 | 类型  | 默认值 | 说明                 |
-| ---- | ----- | ------ | -------------------- |
-| `m`  | `int` | `30`   | 每个节点的最大邻居数 |
-| `ef` | `int` | `None` | 搜索时的候选节点数   |
-
-#### IVF_FLAT 索引
-
-```python
-builder = builder_factory(
-    "milvus",
-    d=64,
-    index_type="IVF_FLAT",
-    metric="IP",
-    nlist=128,               # 聚类中心数量
-    nprobe=16,               # 搜索时访问的聚类数
-)
-```
-
-| 参数     | 类型  | 默认值 | 说明               |
-| -------- | ----- | ------ | ------------------ |
-| `nlist`  | `int` | `128`  | 聚类中心数量       |
-| `nprobe` | `int` | `None` | 搜索时访问的聚类数 |
-
-### 使用示例
-
-```python
-import torch
 from torch_rechub.serving import builder_factory
 
-item_embeddings = torch.randn(10000, 64, dtype=torch.float32)
-user_embeddings = torch.randn(100, 64, dtype=torch.float32)
+annoy_builder = builder_factory(
+    "annoy",
+    d=64,
+    metric="angular",
+    n_trees=50,
+    searchk=200,
+)
 
-# 使用 Milvus HNSW 索引
-builder = builder_factory(
+with annoy_builder.from_embeddings(item_embeddings) as indexer:
+    row_ids, distances = indexer.query(user_embeddings, top_k=10)
+    indexer.save("movies.ann")
+```
+
+---
+
+### 3. Milvus
+
+安装客户端依赖：`pip install "torch-rechub[milvus]"`。运行前需确保本地或远端已启动可连接的 Milvus Standalone / Cluster 实例（默认连接 `localhost:19530`，部署方式参见 [Milvus 官方文档](https://milvus.io/docs/install_standalone-docker.md)）。
+
+::: info 临时集合生命周期说明
+`MilvusBuilder.from_embeddings` 面向离线召回评测与快速联调设计：进入 `with` 块时会在 Milvus 服务端自动创建带随机 UUID 后缀的临时 Collection、写入向量并构建索引，**退出 `with` 块时会自动执行 `collection.drop()` 清理集合并断开连接**（因此 Milvus 后端不提供本地文件形式的 `.save()` 与 `.from_index_file()`）。长期驻留线上生产集合建议通过 `pymilvus` 客户端独立纳管。
+:::
+
+| 参数 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `d` | `int` | 必填 | 向量维度 |
+| `index_type` | `str` | `"FLAT"` | `"FLAT"`、`"HNSW"` 或 `"IVF_FLAT"` |
+| `metric` | `str` | `"COSINE"` | `"COSINE"`、`"IP"` 或 `"L2"` |
+| `m` / `ef` | `int` / `int \| None` | `30` / `None` | `"HNSW"` 索引的最大邻居连接数 / 搜索候选深度 |
+| `nlist` / `nprobe` | `int` / `int \| None` | `128` / `None` | `"IVF_FLAT"` 索引的聚类簇数 / 搜索探测簇数 |
+| `host` / `port` / `name` | `str` / `int` / `str` | `"localhost"` / `19530` / `"rechub"` | Milvus 服务地址、端口与连接别名 |
+
+```python
+from torch_rechub.serving import builder_factory
+
+milvus_builder = builder_factory(
     "milvus",
     d=64,
     index_type="HNSW",
     metric="COSINE",
     m=32,
     ef=64,
+    host="localhost",
+    port=19530,
 )
 
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=10)
-    # 当前封装不支持本地 save
+with milvus_builder.from_embeddings(item_embeddings) as indexer:
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
 ```
-
-需要下次还能查询同一份数据时，请用 Milvus 客户端自己创建并维护集合。本例的 `save()` 和 `from_index_file()` 均未实现。
 
 ---
 
-## 完整示例：召回模型评估
+## 离线全库召回评估封装示例
 
-下面用测试用户的向量查询物品索引，再把候选行号换成原始物品 ID，与测试集保留的真实交互比较。这里每个用户只有一个向量，输入的用户表和物品表分别与两组向量逐行对应。MIND 和 ComiRec 每人有多个兴趣向量，需要先分别查询，再合并同一用户的候选。[MIND 多兴趣召回示例](/zh/tutorials/models/matching/mind)
+下面展示了将双塔模型提取的用户/物品向量接入任意 ANN 检索后端、还原原始业务 ID 并调用 `topk_metrics` 计算 `Recall@K` / `NDCG@K` 的通用评估函数（若使用 `MIND`、`ComiRec` 等多兴趣模型，先对每位用户的 $K$ 个兴趣向量分别检索再归并去重即可，详见[MIND 多兴趣召回实战](/zh/tutorials/models/matching/mind)）：
 
 ```python
 import collections
 import numpy as np
 import pandas as pd
 import torch
-from torch_rechub.serving import builder_factory
 from torch_rechub.basic.metric import topk_metrics
+from torch_rechub.serving import builder_factory
 
-def match_evaluation(
+def evaluate_ann_retrieval(
     user_embedding: torch.Tensor,
     item_embedding: torch.Tensor,
     test_user: dict,
     all_item: dict,
-    user_col: str = 'user_id',
-    item_col: str = 'item_id',
-    raw_id_maps: str = "./raw_id_maps.npy",
+    user_col: str = "user_id",
+    item_col: str = "movie_id",
+    raw_id_maps_path: str = "./raw_id_maps.npy",
     topk: int = 10,
     backend: str = "faiss",
     **backend_kwargs,
-):
-    """
-    使用向量检索进行召回评估
-    
-    Args:
-        user_embedding: 用户嵌入向量 (n_users, dim)
-        item_embedding: 物品嵌入向量 (n_items, dim)
-        test_user: 测试用户数据字典
-        all_item: 全量物品数据字典
-        user_col: 用户ID列名
-        item_col: 物品ID列名
-        raw_id_maps: ID映射文件路径
-        topk: 召回数量
-        backend: 检索后端 ("annoy", "faiss", "milvus")
-        **backend_kwargs: 传递给 builder_factory 的额外参数
-    
-    Returns:
-        评估指标字典
-    """
-    print(f"使用 {backend} 进行向量化召回评估")
-    
-    # 1. 创建 Builder
+) -> dict:
     dim = item_embedding.shape[1]
-    
-    if backend == "annoy":
-        config = {"d": dim, "n_trees": 10}
-    elif backend == "faiss":
-        config = {"index_type": "Flat", "metric": "L2"}
-    elif backend == "milvus":
-        config = {"d": dim, "index_type": "FLAT", "metric": "L2"}
-    else:
-        raise ValueError(f"不支持的后端: {backend}")
-    # 调用方参数覆盖默认值，避免重复关键字（如 index_type）
-    config.update(backend_kwargs)
+    defaults = {
+        "faiss": {"index_type": "Flat", "metric": "IP"},
+        "annoy": {"d": dim, "metric": "angular", "n_trees": 20},
+        "milvus": {"d": dim, "index_type": "FLAT", "metric": "IP"},
+    }
+    if backend not in defaults:
+        raise ValueError(f"Unsupported backend: {backend}")
+
+    config = {**defaults[backend], **backend_kwargs}
     builder = builder_factory(backend, **config)
-    
-    # 2. 确保张量在 CPU 上
-    item_embedding = item_embedding.cpu().float()
-    user_embedding = user_embedding.cpu().float()
-    
-    # 3. 加载 ID 映射
-    user_map, item_map = np.load(raw_id_maps, allow_pickle=True)
-    
-    # 4. 构建索引并查询
-    match_res = collections.defaultdict(dict)
-    
-    with builder.from_embeddings(item_embedding) as indexer:
-        ids, distances = indexer.query(user_embedding, topk)
-        ids_np = ids.numpy()
-        
-        for i, user_id in enumerate(test_user[user_col]):
-            items_idx = ids_np[i]
-            predicted_item_ids = all_item[item_col][items_idx]
-            match_res[user_map[user_id]] = np.vectorize(item_map.get)(predicted_item_ids)
-    
-    # 5. 构建 ground truth
-    data = pd.DataFrame({user_col: test_user[user_col], item_col: test_user[item_col]})
-    data[user_col] = data[user_col].map(user_map)
-    data[item_col] = data[item_col].map(item_map)
-    user_pos_item = data.groupby(user_col).agg(list).reset_index()
-    ground_truth = dict(zip(user_pos_item[user_col], user_pos_item[item_col]))
-    
-    # 6. 计算指标
-    out = topk_metrics(y_true=ground_truth, y_pred=match_res, topKs=[topk])
-    return out
 
+    user_emb_cpu = user_embedding.detach().cpu().float()
+    item_emb_cpu = item_embedding.detach().cpu().float()
+    user_map, item_map = np.load(raw_id_maps_path, allow_pickle=True)
 
-# 使用示例
-# result = match_evaluation(
-#     user_embedding, item_embedding, test_user, all_item,
-#     topk=10, backend="faiss", index_type="HNSW", m=32
-# )
+    # 1. 构建索引并将返回的矩阵行号还原为原始业务 item_id
+    pred_dict = {}
+    with builder.from_embeddings(item_emb_cpu) as indexer:
+        row_ids, _ = indexer.query(user_emb_cpu, top_k=topk)
+        for i, enc_uid in enumerate(test_user[user_col]):
+            rows = row_ids[i].numpy()
+            enc_item_ids = all_item[item_col][rows[rows >= 0]]
+            pred_dict[user_map[enc_uid]] = [item_map[iid] for iid in enc_item_ids]
+
+    # 2. 整理测试集真实交互字典并计算 Top-K 指标
+    gt_df = pd.DataFrame({
+        user_col: pd.Series(test_user[user_col]).map(user_map),
+        item_col: pd.Series(test_user[item_col]).map(item_map),
+    })
+    ground_truth = gt_df.groupby(user_col)[item_col].apply(list).to_dict()
+    return topk_metrics(y_true=ground_truth, y_pred=pred_dict, topKs=[topk])
 ```
-
----
-
-## 性能对比与选型建议
-
-如果想把索引存成本地文件，Annoy 和 Faiss 都支持 `save()`。MovieLens 教程给出了 Annoy 的完整例子。需要精确搜索做对照，或想比较 HNSW 和 IVF，就用 Faiss。已经在维护 Milvus 服务，可以用这里的临时集合做离线评估，长期保存集合则交给自己的服务。[从用户向量查回电影 ID](/zh/serving/demo)
-
-## API 参考
-
-### BaseBuilder
-
-```python
-class BaseBuilder(abc.ABC):
-    def from_embeddings(self, embeddings: torch.Tensor) -> ContextManager[BaseIndexer]:
-        """从嵌入向量构建索引"""
-        
-    def from_index_file(self, index_file: FilePath) -> ContextManager[BaseIndexer]:
-        """从文件加载索引"""
-```
-
-### BaseIndexer
-
-```python
-class BaseIndexer(abc.ABC):
-    def query(self, embeddings: torch.Tensor, top_k: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        查询最近邻
-        
-        Args:
-            embeddings: 查询向量 (n, d)
-            top_k: 返回的最近邻数量
-            
-        Returns:
-            ids: 最近邻ID (n, top_k)
-            distances: 距离 (n, top_k)
-        """
-        
-    def save(self, file_path: FilePath) -> None:
-        """保存索引到文件"""
-```
-
-`from_index_file()` 和 `save()` 适用于 Annoy 和 Faiss。对当前的 Milvus 后端调用这两个方法会得到 `NotImplementedError`。

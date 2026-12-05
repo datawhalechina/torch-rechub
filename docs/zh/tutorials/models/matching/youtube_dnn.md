@@ -1,29 +1,36 @@
 ---
-title: YoutubeDNN 使用示例
-description: 用候选电影列表训练 YoutubeDNN，分别导出用户向量和电影向量
+title: YouTubeDNN 召回实战
+description: 基于 MovieLens-1M 构造 List-wise 多候选样本，训练 YouTubeDNN 并完成向量检索召回评估
 ---
 
-# YoutubeDNN 使用示例
+# YouTubeDNN 召回实战
 
-## 1. 模型简介与适用场景
+在工业界海量候选池召回中，逐条二分类（Point-wise）往往难以直接优化全库排序顶部（Top-K）的区分度。**YouTubeDNN** 将下一物品召回建模为**超大规模多分类问题（Extreme Multiclass Classification）**：用户侧聚合用户画像与历史观看序列经多层 ReLU MLP 映射为用户表征，训练期采用 **List-wise 负采样交叉熵（`mode=2`）** 将正样本排在多个采样负样本之前，推理期直接通过最近邻内积检索候选视频。
 
-YoutubeDNN 根据用户的属性和观影历史计算一个用户向量。每部电影的向量直接从电影 ID 的嵌入表中取出。训练时让用户从一组候选电影中选出真实交互的那一部，推荐时用同一个用户向量检索整份片库。
-
-**论文**: [Deep Neural Networks for YouTube Recommendations](https://dl.acm.org/doi/10.1145/2959100.2959190)
-
-### 模型结构
+**原论文**：[Deep Neural Networks for YouTube Recommendations (RecSys 2016)](https://dl.acm.org/doi/10.1145/2959100.2959190)
 
 <div align="center">
-  <img src="/img/models/youtube_dnn_arch.png" alt="YoutubeDNN Model Architecture" width="400"/>
+  <img src="/img/models/youtube_dnn_arch.png" alt="YoutubeDNN Model Architecture" width="480"/>
 </div>
-
-图左侧的用户网络输出一个向量，右侧的正样本电影和负样本电影共用一张嵌入表。两侧输出的向量宽度要一致，才能计算相似度。
 
 ---
 
-## 2. 数据准备与预处理
+## 一、List-wise 样本与维度对齐契约
 
-这个 MovieLens 样本使用 `mode=2`。设 `neg_ratio=3` 后，每行有 4 部候选电影，第一部来自用户的真实交互，后三部是采样得到的负例。因此标签是候选位置 `0`。
+与基础双塔 `DSSM` 相比，`YoutubeDNN` 在数据与模型配置上有三处关键差异：
+
+1. **List-wise 样本构造（`mode=2`）**：
+   调用 `generate_seq_feature_match(..., mode=2, neg_ratio=3)` 时，每条训练样本不会拆分成多行，而是保留一行正目标 `movie_id` 并额外附带一列长度为 `3` 的负样本序列 `neg_items`。模型前向将正样本拼在第 `0` 列，输出形状为 `(B, 1 + neg_ratio)` 的候选 logits，因此训练标签 `y_train` **全为整数 `0`**（指示第 `0` 列为正类别），交由 `MatchTrainer(mode=2)` 计算多分类交叉熵。
+2. **`neg_items` 必须使用 `pooling="concat"`**：
+   负样本序列需保留全部候选位置以便逐个与用户向量做内积，不可做均值压缩，并通过 `shared_with="movie_id"` 与正样本共用物品 Embedding 表。
+3. **末层维度严格对齐**：
+   物品侧直接查出 `movie_id` 的 Embedding 向量而不再经过额外 MLP，因此用户塔 `user_params["dims"][-1]` **必须等于 `movie_id` 的 `embed_dim`**。
+
+---
+
+## 二、端到端训练与全库检索评估代码
+
+先确保已安装向量检索依赖（`uv sync --extra faiss`），在**仓库根目录**下执行以下完整脚本：
 
 ```python
 import os
@@ -32,257 +39,121 @@ import pandas as pd
 import torch
 from sklearn.preprocessing import LabelEncoder
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.basic.metric import topk_metrics
+from torch_rechub.models.matching import YoutubeDNN
+from torch_rechub.serving import builder_factory
+from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
 from torch_rechub.utils.match import gen_model_input, generate_seq_feature_match
 
+torch.manual_seed(2022)
+save_dir = "./saved/youtubednn_ml"
+os.makedirs(save_dir, exist_ok=True)
+
+# 1. 加载数据并编码离散特征（索引 0 预留给序列 Padding）
 data = pd.read_csv("examples/matching/data/ml-1m/ml-1m_sample.csv")
-data["cate_id"] = data["genres"].apply(lambda x: x.split("|")[0])
+data["cate_id"] = data["genres"].apply(lambda s: s.split("|")[0])
 
-sparse_features = ['user_id', 'movie_id', 'gender', 'age', 'occupation', 'zip', 'cate_id']
 user_col, item_col = "user_id", "movie_id"
+sparse_cols = ["user_id", "movie_id", "gender", "age", "occupation", "zip", "cate_id"]
 
+raw_id_maps = {}
 feature_max_idx = {}
-for feature in sparse_features:
+for col in sparse_cols:
     lbe = LabelEncoder()
-    data[feature] = lbe.fit_transform(data[feature]) + 1
-    feature_max_idx[feature] = data[feature].max() + 1
+    data[col] = lbe.fit_transform(data[col]) + 1
+    feature_max_idx[col] = int(data[col].max()) + 1
+    if col in (user_col, item_col):
+        raw_id_maps[col] = dict(enumerate(lbe.classes_, start=1))
 
-user_profile = data[["user_id", "gender", "age", "occupation", "zip"]].drop_duplicates("user_id")
-item_profile = data[["movie_id", "cate_id"]].drop_duplicates("movie_id")
+user_cols = ["user_id", "gender", "age", "occupation", "zip"]
+user_profile = data[user_cols].drop_duplicates("user_id")
+item_profile = data[["movie_id"]].drop_duplicates("movie_id").reset_index(drop=True)
 
-# mode=2: list-wise 负采样，负样本保存在 "neg_items" 列
+# 2. 生成 List-wise (mode=2) 训练样本：正样本位于第 0 位，故交叉熵类别标签全为 0
 df_train, df_test = generate_seq_feature_match(
-    data, user_col, item_col,
+    data,
+    user_col=user_col,
+    item_col=item_col,
     time_col="timestamp",
     item_attribute_cols=[],
-    sample_method=1,
-    mode=2,           # list-wise 模式
-    neg_ratio=3,
-    min_item=0
+    sample_method=1,  # 流行度 0.75 次幂负采样
+    mode=2,           # List-wise 模式，自动生成 neg_items 列
+    neg_ratio=5,
+    min_item=0,
 )
 
 x_train = gen_model_input(df_train, user_profile, user_col, item_profile, item_col, seq_max_len=50)
-# list-wise 训练：label 固定为 0 表示第一个位置是正样本
-y_train = np.array([0] * df_train.shape[0])
+y_train = np.zeros(len(df_train), dtype=np.int64)
 x_test = gen_model_input(df_test, user_profile, user_col, item_profile, item_col, seq_max_len=50)
-```
-
-### 定义特征
-
-```python
-user_cols = ['user_id', 'gender', 'age', 'occupation', 'zip']
-
-# User 特征 = 用户属性 + 历史行为序列
-user_features = [
-    SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16)
-    for name in user_cols
-]
-user_features += [
-    SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"],
-                    embed_dim=16, pooling="mean", shared_with="movie_id", padding_idx=0)
-]
-
-# Item 特征（仅 movie_id Embedding）
-item_features = [
-    SparseFeature("movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=16, padding_idx=0)
-]
-
-# 负样本特征
-neg_item_feature = [
-    SequenceFeature("neg_items", vocab_size=feature_max_idx["movie_id"],
-                    embed_dim=16, pooling="concat", shared_with="movie_id")
-]
-
 all_item = df_to_dict(item_profile)
-test_user = x_test
 
-# 创建 DataLoader
+# 3. 声明特征（user_params 最后一维 32 与 movie_id 的 embed_dim=32 严格相等）
+emb_dim = 32
+user_features = [
+    SparseFeature(col, vocab_size=feature_max_idx[col], embed_dim=emb_dim) for col in user_cols
+] + [
+    SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim,
+                    pooling="mean", shared_with="movie_id", padding_idx=0)
+]
+item_features = [
+    SparseFeature("movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim, padding_idx=0)
+]
+neg_item_feature = [
+    SequenceFeature("neg_items", vocab_size=feature_max_idx["movie_id"], embed_dim=emb_dim,
+                    pooling="concat", shared_with="movie_id", padding_idx=0)
+]
+
+# 4. 训练 YouTubeDNN 并导出双塔归一化表征向量
 dg = MatchDataGenerator(x=x_train, y=y_train)
-train_dl, test_dl, item_dl = dg.generate_dataloader(test_user, all_item, batch_size=2048, num_workers=0)
-```
-
----
-
-## 3. 模型配置与参数说明
-
-### 3.1 创建模型
-
-```python
-from torch_rechub.models.matching import YoutubeDNN
+train_dl, test_user_dl, item_dl = dg.generate_dataloader(x_test, all_item, batch_size=256, num_workers=0)
 
 model = YoutubeDNN(
     user_features=user_features,
     item_features=item_features,
     neg_item_feature=neg_item_feature,
-    user_params={"dims": [128, 64, 16]},
-    temperature=0.02
+    user_params={"dims": [128, 64, emb_dim], "dropout": 0.2, "activation": "relu"},
+    temperature=0.05,
 )
-```
-
-### 3.2 参数详解
-
-| 参数 | 类型 | 说明 | 建议值 |
-|------|------|------|--------|
-| `user_features` | `list[Feature]` | 用户侧特征 | 用户属性 + 序列 |
-| `item_features` | `list[Feature]` | 正样本物品特征 | 物品 ID |
-| `neg_item_feature` | `list[Feature]` | 负样本物品特征 | 使用 SequenceFeature + `pooling="concat"` |
-| `user_params.dims` | `list[int]` | User Tower MLP 维度 | `[128, 64, 16]` |
-| `temperature` | `float` | 温度系数 | 0.02 ~ 0.1 |
-
-> **注意**: `neg_item_feature` 的 `shared_with` 参数必须与 `item_features` 中的物品 ID 特征名一致，确保正负样本共享 Embedding。
-
----
-
-## 4. 训练过程与代码示例
-
-```python
-import os
-from torch_rechub.trainers import MatchTrainer
-
-torch.manual_seed(2022)
-save_dir = "./saved/youtube_dnn/"
-os.makedirs(save_dir, exist_ok=True)
 
 trainer = MatchTrainer(
     model,
-    mode=2,                     # list-wise 训练模式；YoutubeDNN 通常不走 point-wise
-    optimizer_params={
-        "lr": 1e-4,
-        "weight_decay": 1e-6
-    },
-    n_epoch=10,
+    mode=2,
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-6},
+    n_epoch=5,
     device="cpu",
-    model_path=save_dir
+    model_path=save_dir,
 )
-
 trainer.fit(train_dl)
-```
 
-### DSSM vs YoutubeDNN 训练模式
+user_emb = trainer.inference_embedding(model, mode="user", data_loader=test_user_dl, model_path=save_dir)
+item_emb = trainer.inference_embedding(model, mode="item", data_loader=item_dl, model_path=save_dir)
 
-| 对比项 | DSSM (mode=0) | YoutubeDNN (mode=2) |
-|--------|--------------|---------------------|
-| 训练方式 | Point-wise (BCE) | List-wise (Softmax) |
-| 负采样 | 独立负样本 | 正样本 + 多个负样本组成列表 |
-| 标签 | 0/1 | 固定为 0（表示列表中第一个是正样本） |
+# 5. 使用 Faiss 内积检索并计算 Recall@10 / NDCG@10
+user_map, item_map = raw_id_maps[user_col], raw_id_maps[item_col]
+builder = builder_factory("faiss", index_type="Flat", metric="IP")
+pred_dict = {}
+with builder.from_embeddings(item_emb.cpu().float()) as indexer:
+    row_ids, _ = indexer.query(user_emb.cpu().float(), top_k=10)
+    for i, enc_uid in enumerate(x_test[user_col]):
+        rows = row_ids[i].numpy()
+        enc_mids = all_item[item_col][rows[rows >= 0]]
+        pred_dict[user_map[enc_uid]] = [item_map[m] for m in enc_mids]
 
----
-
-## 5. 模型评估与结果分析
-
-```python
-# 生成向量
-user_embedding = trainer.inference_embedding(
-    model=model, mode="user",
-    data_loader=test_dl,
-    model_path=save_dir
-)
-item_embedding = trainer.inference_embedding(
-    model=model, mode="item",
-    data_loader=item_dl,
-    model_path=save_dir
-)
-
-print(f"User Embedding: {user_embedding.shape}")
-print(f"Item Embedding: {item_embedding.shape}")
+gt_df = pd.DataFrame({
+    user_col: pd.Series(x_test[user_col]).map(user_map),
+    item_col: pd.Series(x_test[item_col]).map(item_map),
+})
+ground_truth = gt_df.groupby(user_col)[item_col].apply(list).to_dict()
+print(topk_metrics(y_true=ground_truth, y_pred=pred_dict, topKs=[5, 10]))
 ```
 
 ---
 
-## 6. 参数调优建议
+## 三、调参要点与延伸阅读
 
-本例用户网络最后输出 16 维，电影的 `embed_dim` 也设为 16。增加 `neg_ratio` 会让每行候选多出相应数量的电影，同时增加每一步要计算的相似度。`seq_max_len` 决定用户塔最多能看到多少条历史记录。
-
-### 6.1 向量检索与部署
-
-与 DSSM 一样，YoutubeDNN 训练完成后需要将 Embedding 插入向量索引进行 ANN 检索。
-
-```python
-from torch_rechub.utils.match import Annoy, Faiss
-
-# 方式一：Annoy（快速原型）
-annoy = Annoy(n_trees=10)
-annoy.fit(item_embedding)
-indices, distances = annoy.query(user_embedding[0], n=10)
-
-# 方式二：Faiss（高性能）
-import numpy as np
-item_emb_np = item_embedding.cpu().numpy().astype(np.float32)
-faiss_index = Faiss(dim=item_emb_np.shape[1], index_type='flat', metric='l2')
-faiss_index.fit(item_emb_np)
-indices, distances = faiss_index.query(user_embedding[0].cpu().numpy().astype(np.float32), n=10)
-
-# 保存索引供线上使用
-faiss_index.save_index("youtube_dnn_item.index")
-```
-
-> **更多向量检索细节**请参考 [DSSM 教程](/zh/tutorials/models/matching/dssm) 的“6.2 向量检索与部署”，其中包含各后端依赖和实现边界说明。
-
----
-
-## 7. 模型可视化
-
-```python
-from torch_rechub.utils.visualization import visualize_model
-
-# 自动生成输入并可视化
-graph = visualize_model(model, depth=4)
-
-# 保存为图片
-visualize_model(model, save_path="youtube_dnn_arch.png", dpi=300)
-```
-
-### YoutubeDNN 架构图
-
-![YoutubeDNN 模型架构图](/img/models/youtube_dnn_arch.png)
-
-> 安装依赖：`pip install torch-rechub[visualization]` + 系统安装 graphviz（Ubuntu: `apt-get install graphviz` / macOS: `brew install graphviz` / Windows: `choco install graphviz`）
-
----
-
-## 8. ONNX 导出
-
-先安装 ONNX 可选依赖：
-
-```bash
-pip install "torch-rechub[onnx]"
-```
-
-```python
-from torch_rechub.utils.onnx_export import ONNXExporter
-
-exporter = ONNXExporter(model, device="cpu")
-
-# 分别导出 User / Item Tower
-exporter.export("youtube_user_tower.onnx", mode="user")
-exporter.export("youtube_item_tower.onnx", mode="item")
-```
-
----
-
-## 9. 常见问题与解决方案
-
-### Q1: YoutubeDNN 和 DSSM 的主要区别？
-本页的 YoutubeDNN 用一组候选计算交叉熵。DSSM 教程的默认示例给每对用户和电影单独打分，也可以切换为批内采样。两者的物品端结构也有区别，YoutubeDNN 直接取电影 ID 的嵌入，DSSM 则把电影的多个字段一起送入物品塔。
-
-### Q2: 为什么 y_train 全是 0？
-在 list-wise (mode=2) 训练中，标签 `0` 表示列表中**第一个位置**是正样本。模型需要学习从负样本中将正样本排在第一位。
-
-### Q3: neg_item_feature 的 pooling 为什么用 "concat"？
-因为负样本是一个列表（多个 item），`pooling="concat"` 将它们拼接为 `[batch_size, n_neg, embed_dim]` 的张量，用于 list-wise 计算。
-
-### Q4: 如何导出 ONNX 用于线上部署？
-使用 `ONNXExporter` 分别导出 User Tower 和 Item Tower，线上用 ONNX Runtime 推理 User Tower，配合向量索引（Faiss/Milvus）检索物品。
-
----
-
-## 运行仓库示例
-
-从仓库根目录执行。脚本会保存映射和权重，并评估召回列表。
-
-```bash
-cd examples/matching
-uv run --extra annoy python run_ml_youtube_dnn.py --epoch 1 --device cpu
-```
-
+1. **温度系数 `temperature` 调优**：
+   由于双塔向量均经过 L2 归一化，点积范围被限制在 $[-1, 1]$，未经缩放直接送入 Softmax 会导致梯度过于平缓。通常在 `0.02 ~ 0.1` 区间内网格搜索可显著提升 Top-K 命中率（数学推导见[召回模型训练与检索度量指南](/zh/blog/match)）。
+2. **向量索引部署**：
+   大规模生产物品库可将上例的 `"Flat"` 切换为 `"HNSW"` 或 `"IVF"` 近似索引，参数配置见[向量检索封装](/zh/serving/vector_index)与[双塔候选召回教程](/zh/tutorials/retrieval)。

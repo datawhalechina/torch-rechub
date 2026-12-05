@@ -1,225 +1,209 @@
 ---
 title: 多任务模型
-description: Torch-RecHub 多任务模型详细介绍
+description: Torch-RecHub 多任务联合学习模型（SharedBottom / ESMM / MMoE / PLE / AITM）原理与工程实践
 ---
 
-# 多任务模型
+# 多任务模型（Multi-Task Learning）
 
-同一次商品曝光可以带有多个标签，例如是否点击、是否购买。多任务模型读取这行样本，在不同的输出列预测不同目标。训练前先确定列的顺序，后面传给训练器的标签、任务类型和评估名称都按这个顺序填写。[Ali-CCP 多任务教程](/zh/tutorials/pipeline)
+在实际推荐与广告系统中，单次曝光往往需要同时衡量多个业务目标——例如电商场景下的**点击率（CTR）与转化率（CVR）**，或短视频场景下的**有效播放、点赞、转发与停留时长**。多任务学习（MTL）通过在底层共享特征表征并联合优化多个任务塔，既能利用高密度任务（如点击）辅助稀疏任务（如购买）缓解冷启动，又能在一次前向推理中产出全部目标分数，大幅降低线上服务算力成本。
+
+完整的 Ali-CCP 多目标数据处理与训练闭环请参考[多任务联合学习教程](/zh/tutorials/pipeline)。
+
+---
+
+## 模型横向选型对比
+
+Torch-RecHub 内置 5 种工业界经典多任务架构，均由 `MTLTrainer` 统一驱动训练：
+
+| 模型类 | 核心结构特征 | 解决的核心痛点 | 支持的任务类型 | 输出张量形态 |
+| :--- | :--- | :--- | :--- | :--- |
+| `SharedBottom` | 硬参数共享底层 MLP + 独立任务塔 | 减少参数量、利用主任务辅助稀疏子任务泛化 | `"classification"` / `"regression"` 任意组合 | `(B, T)` |
+| `MMOE` | 多专家网络并行 + 任务专属 Softmax 门控 | 缓解任务相关性较低时的梯度冲突与负迁移 | `"classification"` / `"regression"` 任意组合 | `(B, T)` |
+| `PLE` | 任务专属专家 + 共享专家 + 多层渐进提取（CGC） | 根治多任务训练中的**跷跷板效应**（Seesaw Phenomenon） | `"classification"` / `"regression"` 任意组合 | `(B, T)` |
+| `ESMM` | 共享 Embedding + CTR/CVR 双塔概率相乘 | 消除后验 CVR 预估的**样本选择偏差（SSB）**与数据稀疏（DS） | 固定三列二分类 `[cvr, ctr, ctcvr]` | `(B, 3)` |
+| `AITM` | 独立底层 + 跨阶段门控注意力信息传递 | 建模“点击 → 加购 → 购买”等严格有序漏斗的级联依赖 | 固定 $T$ 个有序二分类任务 | `(B, T)` |
+
+---
 
 ## 1. SharedBottom
 
-SharedBottom 先把一行样本的特征交给一个共享的底层网络，再把同一份结果送给各任务自己的输出网络（任务塔）。这是比较多个目标时最简单的起点。
+**SharedBottom** 采用最基础的**硬参数共享（Hard Parameter Sharing）**架构：所有任务共用同一个 `EmbeddingLayer` 和底层 `bottom_mlp`，提取出的共享隐向量再分别输入各任务独立的顶层网络（Task Tower）得到预测结果。
 
-某个任务的损失会更新自己的任务塔和共享底层。`task_types` 的顺序决定各列的输出方式，分类任务输出概率，回归任务输出数值。
-
-### 使用方法
+- **适用性**：实现极简、适合作为多任务实验的第一组基线；当各子任务高度正相关时泛化增益显著，但若任务间存在目标冲突，共享底层易受主导梯度拉扯而发生负迁移。
 
 ```python
+from torch_rechub.basic.features import DenseFeature, SparseFeature
 from torch_rechub.models.multi_task import SharedBottom
-from torch_rechub.basic.features import SparseFeature, DenseFeature
 
-# 定义特征
 common_features = [
-    SparseFeature(name="user_id", vocab_size=10000, embed_dim=32),
-    DenseFeature(name="age", embed_dim=1)
+    SparseFeature("user_id", vocab_size=10000, embed_dim=32),
+    SparseFeature("item_id", vocab_size=50000, embed_dim=32),
+    DenseFeature("price", embed_dim=1),
 ]
 
-# 创建模型
 model = SharedBottom(
     features=common_features,
-    task_types=["classification", "classification"],  # 两个分类任务
+    task_types=["classification", "classification"],
     bottom_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
     tower_params_list=[
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},  # 任务1的顶层参数
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"}   # 任务2的顶层参数
-    ]
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+    ],
 )
 ```
 
-### 参数说明
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | 所有任务共享的输入特征列表 | 必填 |
+| `task_types` | `list[str]` | 按标签列顺序排列的任务类型，元素取 `"classification"` 或 `"regression"` | 必填 |
+| `bottom_params` | `dict` | 共享底层 MLP 参数 | 必填 |
+| `tower_params_list` | `list[dict]` | 各任务独立顶层塔的 MLP 参数列表（长度需等于 `len(task_types)`） | 必填 |
 
-| 参数 | 类型 | 描述 | 默认值 |
-| --- | --- | --- | --- |
-| features | list | 所有任务共享的特征列表 | 必填 |
-| task_types | list | 任务类型列表，支持 "classification" 和 "regression" | 必填 |
-| bottom_params | dict | 共享底层网络参数 | 必填 |
-| tower_params_list | list | 任务特定顶层网络参数列表 | 必填 |
+---
 
 ## 2. ESMM
 
-ESMM 利用“先点击，再转化”的关系。两座塔分别预测点击概率（CTR）和点击后的转化概率（CVR），两者相乘就得到一次曝光既被点击又产生转化的概率（CTCVR）。
+传统转化率（CVR）模型仅在**已点击样本子集**上训练，而线上推理却要对**全部曝光样本**打分，导致严重的**样本选择偏差（Sample Selection Bias, SSB）**与点击后正样本极度稀疏（Data Sparsity, DS）问题。
 
-### 论文引用
+**ESMM（Entire Space Multi-Task Model）** 利用全概率乘法法则建立点击率（pCTR）、点击后转化率（pCVR）与点击且转化率（pCTCVR）之间的显式约束：
 
-```
-Xiao, Jun, et al. "Entire space multi-task model: An effective approach for estimating post-click conversion rate." Proceedings of the 41st international ACM SIGIR conference on research & development in information retrieval. 2018.
-```
+$$\underbrace{p(y=1, z=1 \mid x)}_{\text{pCTCVR}} = \underbrace{p(y=1 \mid x)}_{\text{pCTR}} \times \underbrace{p(z=1 \mid y=1, x)}_{\text{pCVR}}$$
 
-两个塔共用输入特征的嵌入，各自学习不同的权重。框架的 ESMM 返回 `[cvr, ctr, ctcvr]` 三列，`MTLTrainer` 用第二列 CTR 和第三列 CTCVR 计算训练损失。
+训练阶段仅对在**全曝光空间**均有无偏标签的 **CTR** 和 **CTCVR** 两项计算交叉熵损失，使 CVR 塔隐式地在全量样本空间上获得监督信号并与 CTR 塔共享底层 Embedding 表。
 
-### 使用方法
+::: warning ESMM 的三列标签契约与特征维度约束
+1. **输出与标签顺序固定为 `[cvr, ctr, ctcvr]`**：`ESMM.forward` 返回形状为 `(B, 3)` 的张量；传给 `MTLTrainer` 的标签矩阵 `ys` 必须按 `[cvr_label, ctr_label, ctcvr_label]`（其中 `ctcvr_label = ctr_label * cvr_label`）顺序组装，`task_types` 固定填 `["classification", "classification", "classification"]`。`MTLTrainer` 内部会自动识别 `ESMM` 实例并仅对后两列（`ctr` 与 `ctcvr`）求和反传。
+2. **输入特征约束**：`user_features` 内部各稀疏/池化序列特征的 `embed_dim` 需一致，`item_features` 内部各特征的 `embed_dim` 亦需一致。
+:::
 
 ```python
 from torch_rechub.models.multi_task import ESMM
 
-# 创建模型
 model = ESMM(
-    user_features=user_features,
-    item_features=item_features,
+    user_features=user_sparse_features,
+    item_features=item_sparse_features,
     cvr_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
     ctr_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
 )
 ```
 
-### 参数说明
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `user_features` | `list[SparseFeature \| SequenceFeature]` | 用户侧特征列表（内部各特征 `embed_dim` 需一致） | 必填 |
+| `item_features` | `list[SparseFeature \| SequenceFeature]` | 物品侧特征列表（内部各特征 `embed_dim` 需一致） | 必填 |
+| `cvr_params` | `dict` | CVR 预测塔 MLP 参数 | 必填 |
+| `ctr_params` | `dict` | CTR 预测塔 MLP 参数 | 必填 |
 
-| 参数 | 类型 | 描述 | 默认值 |
-| --- | --- | --- | --- |
-| user_features | list | 用户侧稀疏特征 | 必填 |
-| item_features | list | 物品侧稀疏特征 | 必填 |
-| cvr_params | dict | CVR tower 的 MLP 参数 | 必填 |
-| ctr_params | dict | CTR tower 的 MLP 参数 | 必填 |
+**论文**：Ma, Xiao, et al. *"Entire Space Multi-Task Model: An Effective Approach for Estimating Post-Click Conversion Rate."* SIGIR 2018.
 
-传给 `MTLTrainer` 的标签也按 `[cvr, ctr, ctcvr]` 排列，形状为 `[B, 3]`，`task_types` 填三个 `"classification"`。
+---
 
 ## 3. MMOE
 
-MMOE 让多个小网络（专家）各自处理同一份输入。每个任务都有自己的门控网络，决定当前样本应从各专家的输出里取多少。
+为克服硬参数共享在低相关任务上的冲突，**MMoE（Multi-gate Mixture-of-Experts）** 将共享底层拆分为 $K$ 个并行的专家子网络 $\{f_i(x)\}_{i=1}^K$，并为第 $t$ 个任务配备专属的线性 Softmax 门控网络 $g^t(x) = \text{Softmax}(W_g^t x)$，按样本动态加权组合各专家输出后送入对应任务塔：
 
-### 论文引用
-
-```
-Ma, Jiaqi, et al. "Modeling task relationships in multi-task learning with multi-gate mixture-of-experts." Proceedings of the 24th ACM SIGKDD international conference on knowledge discovery & data mining. 2018.
-```
-
-例如预测点击和预测停留时长可以共用专家，但两组门控权重可以不同。`n_expert` 控制专家数，`tower_params_list` 按任务顺序配置各自的输出网络。
-
-### 使用方法
+$$h^t(x) = \sum_{i=1}^{K} g^t_i(x) f_i(x)$$
 
 ```python
-import os
-import numpy as np
-
 from torch_rechub.models.multi_task import MMOE
 
-# 创建模型
 model = MMOE(
     features=common_features,
-    task_types=["classification", "regression"],  # 分类任务和回归任务
-    n_expert=8,  # 专家网络数量
-    expert_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
-    tower_params_list=[
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},  # 分类任务的顶层参数
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"}   # 回归任务的顶层参数
-    ]
-)
-```
-
-### 参数说明
-
-| 参数 | 类型 | 描述 | 默认值 |
-| --- | --- | --- | --- |
-| features | list | 所有任务共享的特征列表 | 必填 |
-| task_types | list | 任务类型列表，支持 "classification" 和 "regression" | 必填 |
-| n_expert | int | 专家网络数量 | 必填 |
-| expert_params | dict | 专家网络参数 | 必填 |
-| tower_params_list | list | 任务特定顶层网络参数列表 | 必填 |
-
-## 4. PLE
-
-PLE 给每个任务保留专用专家，也保留一组共享专家。点击任务可以从自己的专家和共享专家中取信息，另一个任务有自己的选择。
-
-### 论文引用
-
-```
-Tang, Hongyan, et al. "Progressive layered extraction (ple): A novel multi-task learning (mtl) model for personalized recommendations." Fourteenth ACM Conference on Recommender Systems. 2020.
-```
-
-模型可以叠加多层专家与门控。比较 PLE 与 MMOE 时，分别看每个任务的验证指标，才能发现某个任务的提升是否伴随另一个任务的下降。
-
-### 使用方法
-
-```python
-from torch_rechub.models.multi_task import PLE
-
-# 创建模型
-model = PLE(
-    features=common_features,
     task_types=["classification", "regression"],
-    n_level=2,  # PLE层数
-    n_expert_specific=4,  # 每层任务特定专家数量
-    n_expert_shared=4,  # 每层共享专家数量
+    n_expert=8,
     expert_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
     tower_params_list=[
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},  # 分类任务的顶层参数
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"}   # 回归任务的顶层参数
-    ]
-)
-```
-
-### 参数说明
-
-| 参数 | 类型 | 描述 | 默认值 |
-| --- | --- | --- | --- |
-| features | list | 所有任务共享的特征列表 | 必填 |
-| task_types | list | 任务类型列表，支持 "classification" 和 "regression" | 必填 |
-| n_level | int | PLE层数 | 必填 |
-| n_expert_specific | int | 每层任务特定专家数量 | 必填 |
-| n_expert_shared | int | 每层共享专家数量 | 必填 |
-| expert_params | dict | 专家网络参数 | 必填 |
-| tower_params_list | list | 任务特定顶层网络参数列表 | 必填 |
-
-## 5. AITM
-
-AITM 适合有先后顺序的二分类目标，例如点击、加购、购买。后一阶段可以使用前一阶段的表示，所以任务排列顺序也是模型配置的一部分。
-
-### 论文引用
-
-```
-Tang, Jiaxi, et al. "Learning Task Relationships in Multi-task Learning with Adaptive Information Transfer." Proceedings of the 27th ACM SIGKDD Conference on Knowledge Discovery & Data Mining. 2021.
-```
-
-每个任务先由自己的底层网络计算表示，再通过注意力把前一任务传来的信息合进来。最后每个塔输出一个概率。
-
-### 使用方法
-
-```python
-from torch_rechub.models.multi_task import AITM
-
-# 创建模型
-model = AITM(
-    features=common_features,
-    n_task=2,
-    bottom_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
-    tower_params_list=[
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},  # 任务1的顶层参数
-        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"}   # 任务2的顶层参数
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
     ],
 )
 ```
 
-### 参数说明
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | 共享输入特征列表 | 必填 |
+| `task_types` | `list[str]` | 任务类型列表（`"classification"` 或 `"regression"`） | 必填 |
+| `n_expert` | `int` | 并行专家子网络数量 $K$ | 必填 |
+| `expert_params` | `dict` | 每个专家网络的 MLP 参数 | 必填 |
+| `tower_params_list` | `list[dict]` | 各任务顶层塔的 MLP 参数列表 | 必填 |
 
-| 参数 | 类型 | 描述 | 默认值 |
-| --- | --- | --- | --- |
-| features | list | 所有任务共享的特征列表 | 必填 |
-| n_task | int | 有顺序依赖的二分类任务数 | 必填 |
-| bottom_params | dict | 每个任务的 bottom MLP 参数 | 必填 |
-| tower_params_list | list | 任务特定顶层网络参数列表 | 必填 |
+**论文**：Ma, Jiaqi, et al. *"Modeling Task Relationships in Multi-task Learning with Multi-gate Mixture-of-Experts."* KDD 2018.
 
-AITM 当前所有任务都固定为二分类，并按任务列顺序从前一任务向后一任务传递信息；不接受 `task_types` 或 `attention_params`。
+---
 
-## 6. 模型比较
+## 4. PLE
 
-多个标签都针对同一次曝光时，可以先用 SharedBottom 建立基线，看看每个任务单独能学到什么程度。想让不同任务自己选择共享多少信息，再比较 MMOE 和 PLE。若要直接利用点击后才可能成交的关系，则看 ESMM。AITM 适合按明确的业务顺序传递信息。
+在 MMoE 中，所有专家对全部任务完全开放共享，复杂场景下仍会出现某任务指标上升而另一任务受损的**跷跷板效应（Seesaw Phenomenon）**。**PLE（Progressive Layered Extraction）** 构建了显式分离**任务专属专家（Task-specific Experts）**与**任务共享专家（Shared Experts）**的 **CGC（Customized Gate Control）** 模块，并支持多层渐进堆叠：
+- 在每层 CGC 中，特定任务的门控仅融合**自身专属专家**与**共享专家**的输出，不直接读取其他任务的专属专家；
+- 非末层的共享门控则融合当层全部专家输出，向上一层继续传递跨任务共性表征。
 
-## 7. 训练和检查标签
+```python
+from torch_rechub.models.multi_task import PLE
 
-[Ali-CCP 多任务教程](/zh/tutorials/pipeline)给出了可运行的训练与评估示例。MMOE 和 PLE 使用 `[cvr, ctr]` 两列标签；ESMM 使用 `[cvr, ctr, ctcvr]` 三列，其中 `ctcvr = ctr * cvr`。按相同的顺序给 `evaluate` 返回的分数加上任务名，即可分别检查每个任务。
+model = PLE(
+    features=common_features,
+    task_types=["classification", "regression"],
+    n_level=2,             # 堆叠 2 层 CGC 提取网络；设为 1 即退化为单层 CGC
+    n_expert_specific=4,   # 每层每个任务的专属专家数量
+    n_expert_shared=4,     # 每层的跨任务共享专家数量
+    expert_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    tower_params_list=[
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+    ],
+)
+```
 
-## 8. 怎样读多任务的验证结果
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | 共享输入特征列表 | 必填 |
+| `task_types` | `list[str]` | 任务类型列表 | 必填 |
+| `n_level` | `int` | CGC 渐进提取层的堆叠层数 | 必填 |
+| `n_expert_specific` | `int` | 每层为单个任务分配的专属专家数 | 必填 |
+| `n_expert_shared` | `int` | 每层所有任务共用的共享专家数 | 必填 |
+| `expert_params` | `dict` | 专家子网络 MLP 参数 | 必填 |
+| `tower_params_list` | `list[dict]` | 各任务顶层塔 MLP 参数列表 | 必填 |
 
-假设模型输出顺序是 `[cvr, ctr]`。如果打印时先标 CTR，就会把转化率的 AUC 当成点击率的 AUC。先检查验证标签、预测列、打印名称是否一一对应，再看两个任务各自是否改善。转化往往比点击少，还要检查验证集是否同时含有正例和负例。
+**论文**：Tang, Hongyan, et al. *"Progressive Layered Extraction (PLE): A Novel Multi-Task Learning (MTL) Model for Personalized Recommendations."* RecSys 2020.
 
-两个任务的损失量级相差较大时，`MTLTrainer` 支持用 `adaptive_params={"method": "uwl"}` 学习损失权重。从默认权重开始，在同一份验证集上比较调整前后的各项指标。
+---
+
+## 5. AITM
+
+当多个二分类目标满足严格的业务先后因果顺序（如广告投放中的“曝光 → 点击 → 表单提交 → 付费转化”）时，后置稀疏阶段高度依赖前置阶段传递的表征信息。**AITM（Adaptive Information Transfer Multi-task）** 按任务排列顺序从第 $t-1$ 阶段向第 $t$ 阶段建立门控映射与缩放点积自注意力模块（**AIT Module**），自适应决定从上一转化环节继承多少有效信息。
+
+::: info 任务排列与类型约束
+`AITM` 所有子任务固定为二分类（前向直接经 `torch.sigmoid` 输出概率），且信息严格沿 `0 -> 1 -> ... -> n_task - 1` 单向传递。准备标签矩阵 `ys` 时，务必按**业务漏斗从浅到深**的顺序（如 `[click_label, cart_label, pay_label]`）排列各列，并为 `MTLTrainer` 传入等长的 `["classification", ...]`。
+:::
+
+```python
+from torch_rechub.models.multi_task import AITM
+
+model = AITM(
+    features=common_features,
+    n_task=2,  # 例如第 0 列为点击，第 1 列为转化
+    bottom_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    tower_params_list=[
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+        {"dims": [64, 32], "dropout": 0.2, "activation": "relu"},
+    ],
+)
+```
+
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | 共享 Embedding 的输入特征列表 | 必填 |
+| `n_task` | `int` | 有序二分类任务的数量 | 必填 |
+| `bottom_params` | `dict` | 每个任务独立底层网络的 MLP 参数 | 必填 |
+| `tower_params_list` | `list[dict]` | 各任务顶层预测塔的 MLP 参数列表 | 必填 |
+
+**论文**：Xi, Dongbo, et al. *"Modeling the Sequential Dependence among Audience Multi-step Conversions with Multi-task Learning in Targeted Display Advertising."* KDD 2021.
+
+---
+
+## 多任务训练与验证核对要点
+
+1. **严格核对标签列序与打印指标名称**：
+   `MTLTrainer.evaluate()` 返回一个长度为 `n_task` 的分数列表，下标与 `ys` 列顺序严格对应。例如在 Ali-CCP 数据集中若按 `[cvr_label, ctr_label]` 喂入数据，则 `scores[0]` 是 CVR 的 AUC、`scores[1]` 是 CTR 的 AUC，切勿在日志打印时将顺序颠倒。
+2. **动态平衡多任务损失与梯度**：
+   当点击与转化样本正例率相差数十倍、或分类交叉熵与回归 MSE 损失量级悬殊时，可在非 `ESMM` 模型上设置 `adaptive_params={"method": "uwl"}` 来学习任务权重（详见[训练与评估：MTLTrainer](/zh/core/evaluation#3-mtltrainer多任务联合学习)），并在同一验证集上逐任务对比各项指标变化。

@@ -1,216 +1,182 @@
 ---
-title: 召回模型教程
-description: Torch-RecHub 召回模型教程，覆盖 DSSM、GRU4Rec、MIND 与向量检索流程
+title: 双塔候选召回教程
+description: 基于 MovieLens-1M 完成双塔样本构建、显式负采样与批内负采样训练、向量检索及 Top-K 评估全流程
 ---
 
-# 召回模型教程
+# 双塔候选召回教程
 
-给定一个用户看过的电影，怎样从电影库里再找出 10 部候选？下面用 MovieLens 样本训练 DSSM。训练完分别计算用户和电影的向量，再检查推荐列表里有没有用户最后一次交互的那部电影。从仓库根目录运行即可。
+召回阶段的目标是从全量物品池中为每位用户快速检出 Top-K 候选集合。本教程以 MovieLens-1M 样本为例，完整走通**离散特征编码 → 时序滑窗样本生成（支持显式负采样与批内负采样一键切换）→ DSSM 双塔训练与单侧表征提取 → Faiss 向量索引检索与 `Recall@K` / `NDCG@K` 评估**的端到端闭环。
 
-## 一、数据准备
+请在仓库根目录下先确保已安装向量检索依赖（`uv sync --extra faiss`），随后依次运行下方代码。
 
-### 1. 加载样本数据
+---
+
+## 一、数据编码与用户/物品画像提取
+
+我们将评分交互日志转化为隐式反馈召回任务。所有离散特征经 `LabelEncoder` 编码后整体 `+ 1`，把索引 `0` 专门预留给历史序列的定长 Padding 位，并保存编码到原始业务 ID 的映射字典供最终评估还原：
 
 ```python
+import os
+import numpy as np
 import pandas as pd
+import torch
 from sklearn.preprocessing import LabelEncoder
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.basic.metric import topk_metrics
+from torch_rechub.models.matching import DSSM
+from torch_rechub.serving import builder_factory
+from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
 from torch_rechub.utils.match import gen_model_input, generate_seq_feature_match
 
+torch.manual_seed(2022)
+save_dir = "./saved/tutorial_dssm"
+os.makedirs(save_dir, exist_ok=True)
+
+# 1. 读取 MovieLens 样本并提取主电影题材
 data = pd.read_csv("examples/matching/data/ml-1m/ml-1m_sample.csv")
-# 这里简单取 genres 的第一个类目，目的是构造一个最小可运行示例
-data["cate_id"] = data["genres"].apply(lambda x: x.split("|")[0])
+data["cate_id"] = data["genres"].apply(lambda s: s.split("|")[0])
 
 user_col, item_col = "user_id", "movie_id"
-sparse_features = ["user_id", "movie_id", "gender", "age", "occupation", "zip", "cate_id"]
-```
+sparse_cols = ["user_id", "movie_id", "gender", "age", "occupation", "zip", "cate_id"]
 
-### 2. 编码 ID，整理用户表和电影表
-
-这里把样本中的电影当作一份已知片单。`user_profile` 每位用户一行，`item_profile` 每部电影一行。训练使用编码后的 ID，最后展示结果时还要靠 `raw_movie_ids` 查回原始电影编号。换成业务日志时，词表和片单应使用当时已经可用的版本。
-
-```python
+# 2. 编码离散特征并保留 user_id / movie_id 的反向还原映射表
+raw_id_maps = {}
 feature_max_idx = {}
-for feature in sparse_features:
+for col in sparse_cols:
     lbe = LabelEncoder()
-    # +1 给 padding 预留 0，和框架里 embedding 的常见约定保持一致
-    data[feature] = lbe.fit_transform(data[feature]) + 1
-    if feature == item_col:
-        raw_movie_ids = lbe.classes_
-    feature_max_idx[feature] = data[feature].max() + 1
+    data[col] = lbe.fit_transform(data[col]) + 1
+    feature_max_idx[col] = int(data[col].max()) + 1
+    if col in (user_col, item_col):
+        raw_id_maps[col] = dict(enumerate(lbe.classes_, start=1))
 
-# profile 表记录静态画像，后面会和序列特征拼接成模型输入
-user_profile = data[["user_id", "gender", "age", "occupation", "zip"]].drop_duplicates("user_id")
-item_profile = data[["movie_id", "cate_id"]].drop_duplicates("movie_id")
+user_cols = ["user_id", "gender", "age", "occupation", "zip"]
+item_cols = ["movie_id", "cate_id"]
+user_profile = data[user_cols].drop_duplicates("user_id")
+item_profile = data[item_cols].drop_duplicates("movie_id").reset_index(drop=True)
 ```
 
-### 3. 生成序列样本
+---
 
-默认设置下，每条正交互会配 3 条负样本，标签分别是 1 和 0。要试批内负采样，只需把下一段的 `in_batch_neg` 改成 `True`，然后从这里向下重新运行。构造样本时会只保留正交互，训练器从同一批的其他电影里取负例。
+## 二、构建时序召回样本（显式负采样 vs 批内负采样）
+
+`generate_seq_feature_match` 会按用户时间戳升序排列交互序列，将每位用户最后一次交互留作测试集（`df_test`），其余前置交互展开为训练集（`df_train`）：
+
+- **显式流行度负采样（`use_in_batch_neg = False`）**：每条正交互标为 `1`，再按全局物品频次的 0.75 次幂抽取 `neg_ratio=3` 个物品作为负样本，标为 `0`，由 `DSSM` 默认 Point-wise BCE 损失训练。
+- **批内负采样（`use_in_batch_neg = True`）**：训练集仅保留正交互记录，`MatchTrainer` 在前向计算时利用同批次其他样本的正物品构成全批对比候选集，除以 `temperature` 后通过交叉熵损失训练。
 
 ```python
-in_batch_neg = False
+use_in_batch_neg = False  # 改为 True 即可一键对比批内负采样模式
+
 df_train, df_test = generate_seq_feature_match(
     data,
     user_col=user_col,
     item_col=item_col,
     time_col="timestamp",
     item_attribute_cols=[],
-    sample_method=1,
-    mode=0,
-    in_batch_neg=in_batch_neg,
+    sample_method=1,        # 按物品流行度 0.75 次幂平滑采样
+    mode=0,                 # Point-wise 样本格式
+    in_batch_neg=use_in_batch_neg,
     neg_ratio=3,
     min_item=0,
 )
 
-# gen_model_input 会把用户画像、目标物品、历史序列等字段拼成模型输入字典
 x_train = gen_model_input(df_train, user_profile, user_col, item_profile, item_col, seq_max_len=50)
 y_train = x_train.pop("label")
 x_test = gen_model_input(df_test, user_profile, user_col, item_profile, item_col, seq_max_len=50)
-```
-
-## 二、DSSM：基础双塔召回
-
-### 1. 定义特征
-
-```python
-user_cols = ["user_id", "gender", "age", "occupation", "zip"]
-item_cols = ["movie_id", "cate_id"]
-
-user_features = [
-    SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16)
-    for name in user_cols
-]
-user_features += [
-    # 历史序列在 DSSM 里只需要被压成一个固定向量，因此可以用 mean pooling
-    SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=16,
-                    pooling="mean", shared_with="movie_id", padding_idx=0)
-]
-
-item_features = [
-    SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16, padding_idx=0)
-    for name in item_cols
-]
-
 all_item = df_to_dict(item_profile)
-test_user = x_test
 ```
 
-### 2. 训练模型
+---
+
+## 三、声明双塔特征、训练与提取向量
+
+在 DSSM 中，用户塔通过 `pooling="mean"` 将变长历史观影序列聚合为定长向量，并通过 `shared_with="movie_id"` 与物品塔共用同一张电影 Embedding 表：
 
 ```python
-import os
-import torch
+user_features = [
+    SparseFeature(col, vocab_size=feature_max_idx[col], embed_dim=16)
+    for col in user_cols
+] + [
+    SequenceFeature(
+        "hist_movie_id",
+        vocab_size=feature_max_idx["movie_id"],
+        embed_dim=16,
+        pooling="mean",
+        shared_with="movie_id",
+        padding_idx=0,
+    )
+]
+item_features = [
+    SparseFeature(col, vocab_size=feature_max_idx[col], embed_dim=16, padding_idx=0)
+    for col in item_cols
+]
 
-from torch_rechub.models.matching import DSSM
-from torch_rechub.trainers import MatchTrainer
-
-torch.manual_seed(2022)
-
-# MatchDataGenerator 会同时生成训练、用户推理、物品推理三路 DataLoader
 dg = MatchDataGenerator(x=x_train, y=y_train)
-train_dl, test_dl, item_dl = dg.generate_dataloader(
-    test_user,
-    all_item,
-    batch_size=256,
-    num_workers=0,  # Windows / Notebook 下这里显式设 0 更稳
+train_dl, test_user_dl, item_dl = dg.generate_dataloader(
+    x_test, all_item, batch_size=256, num_workers=0
 )
 
-# 两座塔都输出 64 维向量
 model = DSSM(
     user_features=user_features,
     item_features=item_features,
-    temperature=0.02,
-    user_params={"dims": [256, 128, 64], "activation": "prelu"},
-    item_params={"dims": [256, 128, 64], "activation": "prelu"},
+    temperature=0.05,  # 开启 use_in_batch_neg=True 时用于缩放全批余弦相似度
+    user_params={"dims": [256, 128, 64], "dropout": 0.2, "activation": "prelu"},
+    item_params={"dims": [256, 128, 64], "dropout": 0.2, "activation": "prelu"},
 )
-
-# Trainer 不会自动建目录，所以这里先创建
-save_dir = "./saved/dssm_inbatch" if in_batch_neg else "./saved/dssm"
-os.makedirs(save_dir, exist_ok=True)
 
 trainer = MatchTrainer(
     model,
     mode=0,
-    in_batch_neg=in_batch_neg,
-    optimizer_params={"lr": 1e-4, "weight_decay": 1e-6},
-    n_epoch=2,
-    device="cpu",  # GPU 改成 "cuda:0"
+    in_batch_neg=use_in_batch_neg,
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-6},
+    n_epoch=3,
+    device="cpu",
     model_path=save_dir,
 )
-
 trainer.fit(train_dl)
+
+# 分别提取测试用户向量 (N_test_users, 64) 与全库物品向量 (N_items, 64)
+user_emb = trainer.inference_embedding(model, mode="user", data_loader=test_user_dl, model_path=save_dir)
+item_emb = trainer.inference_embedding(model, mode="item", data_loader=item_dl, model_path=save_dir)
 ```
 
-例如一批有 3 对正交互，3 个用户分别和 3 部电影打分，就得到一个 3 × 3 的矩阵。第一个用户对应第一部电影，第二个用户对应第二部，第三个用户对应第三部，因此正例都在对角线上。使用这种方式每批至少需要两对正交互。
+---
 
-### 3. 导出向量
+## 四、构建 ANN 索引并评估 Top-K 召回指标
 
-`test_dl` 用每个用户留出的那条记录构造用户输入，`item_dl` 遍历整份电影表。下面打印的两个形状，第一维分别是用户记录数和电影数，第二维都应为 64，即两座塔的最后一层宽度。
+由于 `DSSM` 输出的双塔向量已做过 L2 归一化，我们使用 Faiss 的内积索引（`metric="IP"`）执行全库检索，将返回的矩阵行号还原为原始 `movie_id`，并计算测试集上的 `Recall@10`、`Hit@10` 与 `NDCG@10`：
 
 ```python
-user_embedding = trainer.inference_embedding(
-    model=model,
-    mode="user",
-    data_loader=test_dl,
-    model_path=save_dir,
-)
-item_embedding = trainer.inference_embedding(
-    model=model,
-    mode="item",
-    data_loader=item_dl,
-    model_path=save_dir,
-)
+topk = 10
+user_map, item_map = raw_id_maps[user_col], raw_id_maps[item_col]
 
-print(user_embedding.shape, item_embedding.shape)
+# 1. 构建精确内积索引并为每位测试用户检索 Top-10 候选电影
+builder = builder_factory("faiss", index_type="Flat", metric="IP")
+pred_recommendations = {}
+with builder.from_embeddings(item_emb.cpu().float()) as indexer:
+    row_ids, _ = indexer.query(user_emb.cpu().float(), top_k=topk)
+    for i, enc_uid in enumerate(x_test[user_col]):
+        rows = row_ids[i].numpy()
+        enc_movie_ids = all_item[item_col][rows[rows >= 0]]
+        pred_recommendations[user_map[enc_uid]] = [item_map[mid] for mid in enc_movie_ids]
+
+# 2. 整理留出测试集的真实目标电影并计算 Top-K 排序/召回指标
+gt_df = pd.DataFrame({
+    user_col: pd.Series(x_test[user_col]).map(user_map),
+    item_col: pd.Series(x_test[item_col]).map(item_map),
+})
+ground_truth = gt_df.groupby(user_col)[item_col].apply(list).to_dict()
+
+metrics_res = topk_metrics(y_true=ground_truth, y_pred=pred_recommendations, topKs=[5, 10])
+for metric_name, values in metrics_res.items():
+    print(f"{metric_name}: {values}")
 ```
 
-## 三、查出 10 部电影，检查是否命中
+## 深入进阶专题
 
-先安装 `annoy` 可选依赖。Annoy 返回的是电影在向量表里的行号。先用行号取出 `movie_id` 的编码，再按编码查回原始电影 ID。若测试用户最后看过的电影出现在前 10 部里，下面打印的 `Hit@10` 就是 1，否则是 0。这里检查的是一个用户。
-
-```python
-from torch_rechub.utils.match import Annoy
-
-index = Annoy(n_trees=10)
-index.fit(item_embedding)
-rows, distances = index.query(user_embedding[0], n=10)
-recommended = raw_movie_ids[all_item[item_col][rows] - 1]
-held_out = raw_movie_ids[test_user[item_col][0] - 1]
-print("推荐电影", recommended.tolist())
-print("留出的电影", held_out, "Hit@10", int(held_out in recommended))
-```
-
-## 四、显式候选列表
-
-YoutubeDNN、GRU4Rec 和 MIND 的 list-wise 示例为每行准备一个正物品和一组负物品，打分形状为 `[B, 1 + K]`。正物品放第一列，所以交叉熵的位置标签全是 0。以下命令各自构建样本、训练和评估，可从仓库根目录选择一条运行。
-
-```bash
-cd examples/matching
-uv run --extra annoy python run_ml_youtube_dnn.py --epoch 1 --device cpu
-uv run --extra annoy python run_ml_gru4rec.py --epoch 1 --device cpu
-uv run --extra annoy python run_ml_mind.py --epoch 1 --device cpu
-```
-
-## 五、常见问题
-
-### Q1：为什么 DSSM 用 `pooling="mean"`，GRU4Rec / MIND 用 `pooling="concat"`？
-
-- DSSM 直接把历史行为聚合成一个固定向量，因此可以使用 `mean`
-- GRU4Rec / MIND 需要完整序列张量，必须使用 `concat`
-
-### Q2：为什么训练前要先创建 `./saved/...`？
-
-当前 `MatchTrainer` 不会自动创建 `model_path`，所以示例中需要先执行一次 `os.makedirs(path, exist_ok=True)`。
-
-### Q3：为什么 Windows 下建议 `num_workers=0`？
-
-召回场景会同时创建训练、用户推理、物品推理三个 DataLoader。Windows / Notebook 环境下多进程 worker 更容易触发权限或句柄问题，文档示例默认显式设置为 0。
-
-### 各模型的训练和检索示例
-
-- [DSSM 教程](/zh/tutorials/models/matching/dssm)
-- [YoutubeDNN 教程](/zh/tutorials/models/matching/youtube_dnn)
-- [MIND 教程](/zh/tutorials/models/matching/mind)
+- [YouTubeDNN 召回实战](/zh/tutorials/models/matching/youtube_dnn)：学习 List-wise（`mode=2`）样本构造与候选多分类交叉熵训练。
+- [MIND 多兴趣召回实战](/zh/tutorials/models/matching/mind)：利用胶囊网络动态路由提取每位用户的多路兴趣向量并归并检索结果。
+- [向量检索封装](/zh/serving/vector_index)：对比 Faiss（Flat / HNSW / IVF）、Annoy 与 Milvus 的索引参数配置。
+- [召回模型训练与检索度量指南](/zh/blog/match)：理解内积、余弦与欧氏距离的等价性及温度系数 $\tau$ 的梯度缩放原理。

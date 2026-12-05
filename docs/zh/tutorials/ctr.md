@@ -1,215 +1,223 @@
 ---
-title: 排序模型教程
-description: Torch-RecHub 排序模型教程，覆盖 WideDeep、DeepFM、DCN 以及序列排序模型入口
+title: 点击率预估与排序教程
+description: 基于 Criteo 与 Amazon Electronics 样本完成表格特征交叉与用户行为序列排序全流程实战
 ---
 
-# 排序模型教程
+# 点击率预估与排序教程
 
-Criteo 样本每行是一条广告曝光记录，标签表示用户有没有点击。下面先用 DeepFM 为每条记录预测点击概率。第二个例子换成 Amazon 商品数据，加入用户看过的商品，演示 DIN 和 BST 如何给当前候选商品打分。
+本教程分两部分演示精排（CTR 预估）任务的完整工程闭环：
+1. **静态表格特征交叉排序**：基于 Criteo 广告点击样本，在严格防泄露的同一份数据切分下横向对比 `DeepFM`、`WideDeep` 与 `DCN`；
+2. **动态用户行为序列排序**：基于带时间戳的 Amazon Electronics 交互样本构造历史行为序列，训练 `DIN` 与 `BST`。
 
-## 一、用 Criteo 曝光记录预测点击
+请在**仓库根目录**下启动 Python 或 Jupyter 运行以下代码。
 
-### 1. 数据准备与特征处理
+---
 
-先在同一个 Python 会话中运行[准备 Criteo 输入](/zh/guide/quick_start#criteo-input)，保留两组特征 `dense_feas`、`sparse_feas` 和训练、验证、测试三个 DataLoader。对比多个模型时可以复用这三个 DataLoader。每次创建模型前重新构造特征对象，避免带入上一个模型训练过的嵌入参数。
+## 一、表格特征排序：对比 DeepFM / WideDeep / DCN
 
-### 2. WideDeep / DeepFM / DCN 的统一训练方式
+### 1. 数据切分与防穿越特征编码
+
+工程实践中必须**先划分训练/验证/测试集，再仅使用训练集统计归一化边界与类别词表**，将验证集和测试集中的未知长尾类别（OOV）及缺失值统一映射至索引 `0`：
 
 ```python
 import os
-from torch_rechub.models.ranking import WideDeep, DeepFM, DCN
+import pandas as pd
+import torch
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MinMaxScaler
+
+from torch_rechub.basic.features import DenseFeature, SparseFeature
+from torch_rechub.models.ranking import DCN, DeepFM, WideDeep
 from torch_rechub.trainers import CTRTrainer
+from torch_rechub.utils.data import DataGenerator
 
-# 任选一种模型
-# 下面先训练 DeepFM。对比其他模型时，用后面对应的构造代码替换它。
-model = DeepFM(
-    deep_features=dense_feas + sparse_feas,
-    fm_features=sparse_feas,
-    mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+torch.manual_seed(2022)
+
+# 1. 读取内置 Criteo 样本并划分数据集（70% 训练 / 10% 验证 / 20% 测试）
+data = pd.read_csv("examples/ranking/data/criteo/criteo_sample.csv")
+dense_cols = [f"I{i}" for i in range(1, 14)]
+sparse_cols = [f"C{i}" for i in range(1, 27)]
+
+train_df, holdout_df = train_test_split(data, test_size=0.3, stratify=data["label"], random_state=2022)
+val_df, test_df = train_test_split(holdout_df, test_size=2 / 3, stratify=holdout_df["label"], random_state=2022)
+
+# 2. 仅在训练集上拟合 MinMaxScaler 与类别编码词表（0 预留给 OOV 与缺失值）
+scaler = MinMaxScaler().fit(train_df[dense_cols].fillna(0))
+vocabs = {
+    col: {val: i for i, val in enumerate(train_df[col].dropna().astype(str).unique(), start=1)}
+    for col in sparse_cols
+}
+
+def encode_criteo(df: pd.DataFrame) -> dict:
+    dense_arr = scaler.transform(df[dense_cols].fillna(0)).astype("float32")
+    x = {col: dense_arr[:, i] for i, col in enumerate(dense_cols)}
+    for col in sparse_cols:
+        x[col] = df[col].astype("string").map(vocabs[col]).fillna(0).to_numpy(dtype="int64")
+    return x
+
+dg = DataGenerator(encode_criteo(train_df), train_df["label"].to_numpy())
+train_dl, val_dl, test_dl = dg.generate_dataloader(
+    x_val=encode_criteo(val_df), y_val=val_df["label"].to_numpy(),
+    x_test=encode_criteo(test_df), y_test=test_df["label"].to_numpy(),
+    batch_size=256,
 )
-
-# model = WideDeep(
-#     wide_features=sparse_feas,
-#     deep_features=sparse_feas + dense_feas,
-#     mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
-# )
-
-# model = DCN(
-#     features=dense_feas + sparse_feas,
-#     n_cross_layers=3,
-#     mlp_params={"dims": [256, 128]},
-# )
-
-trainer = CTRTrainer(
-    model,
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
-    n_epoch=2,
-    device="cpu",  # GPU 改成 "cuda:0"
-    model_path="./saved/ctr_basic",
-)
-
-# 训练前先创建保存目录，避免 fit 结束后保存最优权重时报错
-os.makedirs("./saved/ctr_basic", exist_ok=True)
-trainer.fit(train_dl, val_dl)
-# evaluate 传 trainer.model，拿到的是当前 trainer 持有的最优模型
-auc = trainer.evaluate(trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
 ```
 
-### 3. 如何比较这三个模型？
+### 2. 使用特征工厂函数横向对比三种架构
 
-保持训练集、验证集和测试集不变，每次只运行一个模型的构造代码。WideDeep 将线性层和多层网络的分数相加，DeepFM 多算一项两两特征的交互，DCN 则用交叉层学习特征组合。三者都可以交给同一个 `CTRTrainer` 接口训练。
+::: warning 为什么要用工厂函数重建 Feature？
+`SparseFeature` 在首次构建模型时会缓存内部的 `nn.Embedding` 参数表。使用下方 `build_criteo_features()` 为每个待对比模型创建全新的特征实例，可确保各模型均从随机初始化状态公平起跑，互不污染权重。
+:::
 
-## 二、用 DIN 或 BST 加入用户的浏览历史
+```python
+def build_criteo_features():
+    dense_feas = [DenseFeature(col) for col in dense_cols]
+    sparse_feas = [
+        SparseFeature(col, vocab_size=len(vocabs[col]) + 1, embed_dim=16, padding_idx=0)
+        for col in sparse_cols
+    ]
+    return dense_feas, sparse_feas
 
-这份样本带有交互时间。预测用户会不会点击某件商品时，只能把它之前的记录作为历史。例如，历史里的商品和类目要按同一顺序排列，才能知道每件商品属于哪个类目。
+def run_experiment(name: str, model_fn):
+    dense_feas, sparse_feas = build_criteo_features()
+    model = model_fn(dense_feas, sparse_feas)
+    save_dir = f"./saved/ctr_compare/{name}"
+    os.makedirs(save_dir, exist_ok=True)
 
-### 1. 使用 Amazon Electronics 样本数据构建序列
+    trainer = CTRTrainer(
+        model,
+        optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+        n_epoch=3,
+        earlystop_patience=2,
+        device="cpu",  # GPU 环境可改为 "cuda:0"
+        model_path=save_dir,
+    )
+    trainer.fit(train_dl, val_dl)
+    auc = trainer.evaluate(trainer.model, test_dl)
+    print(f"[{name}] Test ROC-AUC: {auc:.4f}")
+
+# 依次对比 WideDeep、DeepFM 与 DCN
+run_experiment(
+    "WideDeep",
+    lambda d_feas, s_feas: WideDeep(
+        wide_features=s_feas,
+        deep_features=d_feas + s_feas,
+        mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    ),
+)
+run_experiment(
+    "DeepFM",
+    lambda d_feas, s_feas: DeepFM(
+        deep_features=d_feas + s_feas,
+        fm_features=s_feas,
+        mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    ),
+)
+run_experiment(
+    "DCN",
+    lambda d_feas, s_feas: DCN(
+        features=d_feas + s_feas,
+        n_cross_layers=3,
+        mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    ),
+)
+```
+
+更多特征交叉模型（如 `DCNv2`、`EDCN`、`FiBiNet`、`AutoInt`、`FatDeepFFM`）的参数细节可查阅[排序模型库](/zh/models/ranking)。
+
+---
+
+## 二、用户行为序列排序：构建时序特征训练 DIN / BST
+
+当拥有按时间戳记录的用户点击流水时，预测时刻 `t` 的候选商品点击率**只能使用发生在 `t` 之前的历史记录**。`generate_seq_feature` 会自动按用户分组、依时间戳升序排列并生成定长填充（`0` 为 Padding）的正负样本历史序列。
+
+### 1. 构建 Amazon Electronics 序列数据集
 
 ```python
 import pandas as pd
-
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.ranking import BST, DIN
+from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
 
-data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+seq_data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
 
-# generate_seq_feature 会按时间排序，为每条样本生成历史物品 / 历史类目序列
-train, val, test = generate_seq_feature(
-    data=data,
+# 按时间戳生成 target_item_id / target_cate_id 及对应的历史序列 hist_item_id / hist_cate_id
+train_seq, val_seq, test_seq = generate_seq_feature(
+    data=seq_data,
     user_col="user_id",
     item_col="item_id",
     time_col="time",
     item_attribute_cols=["cate_id"],
 )
 
-n_users = data["user_id"].max()
-n_items = data["item_id"].max()
-n_cates = data["cate_id"].max()
+n_users = int(seq_data["user_id"].max())
+n_items = int(seq_data["item_id"].max())
+n_cates = int(seq_data["cate_id"].max())
 
-# features 只放用户画像/上下文；target_features 与 history_features 一一对应
-features = [
-    SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8),
-]
-target_features = [
-    SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
-    SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
-]
+def build_seq_features():
+    context_feas = [SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)]
+    target_feas = [
+        SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
+        SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
+    ]
+    # 序列模型需逐时间步计算注意力或自注意力，pooling 必须设为 "concat"
+    history_feas = [
+        SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8,
+                        pooling="concat", shared_with="target_item_id", padding_idx=0),
+        SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8,
+                        pooling="concat", shared_with="target_cate_id", padding_idx=0),
+    ]
+    return context_feas, target_feas, history_feas
 
-history_features = [
-    # 序列模型这里必须保留完整序列张量，所以用 concat 而不是 mean / sum
-    SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8, pooling="concat", shared_with="target_item_id", padding_idx=0),
-    SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8, pooling="concat", shared_with="target_cate_id", padding_idx=0),
-]
+train_dict, val_dict, test_dict = df_to_dict(train_seq), df_to_dict(val_seq), df_to_dict(test_seq)
+y_train, y_val, y_test = train_dict.pop("label"), val_dict.pop("label"), test_dict.pop("label")
 
-# 先把 DataFrame 转成 dict，再交给 DataGenerator，和 examples/ranking 的写法一致
-train_dict, val_dict, test_dict = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-train_y = train_dict.pop("label")
-val_y = val_dict.pop("label")
-test_y = test_dict.pop("label")
-
-dg = DataGenerator(train_dict, train_y)
-train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=val_dict,
-    y_val=val_y,
-    x_test=test_dict,
-    y_test=test_y,
-    batch_size=4096,
+seq_dg = DataGenerator(train_dict, y_train)
+seq_train_dl, seq_val_dl, seq_test_dl = seq_dg.generate_dataloader(
+    x_val=val_dict, y_val=y_val, x_test=test_dict, y_test=y_test, batch_size=512,
 )
 ```
 
-### 2. DIN / BST 的创建方式
+### 2. 训练 DIN（目标注意力）与 BST（Transformer）
 
 ```python
 import os
-from torch_rechub.models.ranking import DIN, BST
-from torch_rechub.trainers import CTRTrainer
 
-model = DIN(
-    features=features,
-    history_features=history_features,
-    target_features=target_features,
-    mlp_params={"dims": [256, 128]},
-    attention_mlp_params={"dims": [256, 128]},
+# 1. 训练 DIN
+os.makedirs("./saved/seq_din", exist_ok=True)
+ctx_feas, tgt_feas, hist_feas = build_seq_features()
+din_model = DIN(
+    features=ctx_feas,
+    history_features=hist_feas,
+    target_features=tgt_feas,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
+    attention_mlp_params={"dims": [64, 32], "activation": "dice", "use_softmax": False},
 )
+din_trainer = CTRTrainer(din_model, n_epoch=2, device="cpu", model_path="./saved/seq_din")
+din_trainer.fit(seq_train_dl, seq_val_dl)
+print(f"[DIN] Test ROC-AUC: {din_trainer.evaluate(din_trainer.model, seq_test_dl):.4f}")
 
-# model = BST(
-#     features=features,
-#     history_features=history_features,
-#     target_features=target_features,
-#     mlp_params={"dims": [256, 128]},
-#     nhead=8,
-#     dropout=0.2,
-#     num_layers=1,
-# )
-
-trainer = CTRTrainer(
-    model,
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
-    n_epoch=2,
-    earlystop_patience=2,
-    device="cpu",  # GPU 改成 "cuda:0"
-    model_path="./saved/ctr_sequence",
+# 2. 训练 BST（拼接物品维度 D_item = 8 + 8 = 16，可被 nhead=4 整除；默认历史上限 50 + 1 个目标 = 51）
+os.makedirs("./saved/seq_bst", exist_ok=True)
+ctx_feas, tgt_feas, hist_feas = build_seq_features()
+bst_model = BST(
+    features=ctx_feas,
+    history_features=hist_feas,
+    target_features=tgt_feas,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
+    nhead=4,
+    num_layers=1,
+    max_seq_len=51,
 )
-
-# 同样先创建保存目录，避免训练结束保存权重失败
-os.makedirs("./saved/ctr_sequence", exist_ok=True)
-trainer.fit(train_dl, val_dl)
-auc = trainer.evaluate(trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
+bst_trainer = CTRTrainer(bst_model, n_epoch=2, device="cpu", model_path="./saved/seq_bst")
+bst_trainer.fit(seq_train_dl, seq_val_dl)
+print(f"[BST] Test ROC-AUC: {bst_trainer.evaluate(bst_trainer.model, seq_test_dl):.4f}")
 ```
 
-### 3. 序列模型的关键约束
+## 深入进阶专题
 
-- `SequenceFeature` 必须使用 `pooling="concat"`，因为 DIN / DIEN / BST 需要拿到完整序列张量。
-- `history_features` 和 `target_features` 必须一一对应，并通过 `shared_with` 共享 embedding。
-- `features` 是用户画像/上下文特征，不要再把 `target_features` 整体放进去，否则会重复输入；BST 还会因历史与目标维度不等而报错。
-- `BST` 的 `embed_dim` 必须能被 `nhead` 整除。
-
-DIEN 还需要逐时刻负样本序列 `neg_history_features`，且 `CTRTrainer` 要设置 `loss_mode=False`，不能只替换上面的模型类。请直接参考 [DIEN 教程](/zh/tutorials/models/ranking/dien)。
-
-## 三、评估、导出与可视化
-
-### 1. 评估
-
-```python
-auc = trainer.evaluate(trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
-```
-
-### 2. ONNX 导出
-
-```python
-trainer.export_onnx("model.onnx", dynamic_batch=True)
-```
-
-### 3. 结构可视化
-
-```python
-from torch_rechub.utils.visualization import visualize_model
-
-visualize_model(model, save_path="model_architecture.png", dpi=300)
-```
-
-> 可视化功能需要额外安装：`pip install "torch-rechub[visualization]"`
-
-## 四、常见问题
-
-
-
-### 如何用 NVIDIA 显卡训练？
-
-在已装好 CUDA 版 PyTorch 的环境中，把创建 `CTRTrainer` 时的 `device` 改成 `"cuda:0"`。
-
-### 权重会保存到哪里？
-
-`CTRTrainer` 把权重写入 `model_path` 指定的目录。示例训练前用 `os.makedirs` 建好这个目录。
-
-### 各模型的配置示例
-
-- [DeepFM 教程](/zh/tutorials/models/ranking/deepfm)
-- [WideDeep 教程](/zh/tutorials/models/ranking/widedeep)
-- [DCN 教程](/zh/tutorials/models/ranking/dcn)
-- [DIN 教程](/zh/tutorials/models/ranking/din)
-- [DIEN 教程](/zh/tutorials/models/ranking/dien)
-- [BST 教程](/zh/tutorials/models/ranking/bst)
+- [DIN 目标注意力排序实战](/zh/tutorials/models/ranking/din)：详解局部激活单元原理与注意力参数调优。
+- [DIEN 兴趣演化排序实战](/zh/tutorials/models/ranking/dien)：构造逐时间步负采样序列并配置 `loss_mode=False` 训练 AUGRU。
+- [BST Transformer 排序实战](/zh/tutorials/models/ranking/bst)：深入多字段拼接维度对齐与序列长度上限配置。
+- [排序模型训练、评估与调优指南](/zh/blog/rank)：掌握 GAUC、LogLoss 概率校准与 One-Epoch 过拟合治理方案。

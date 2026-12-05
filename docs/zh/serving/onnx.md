@@ -1,142 +1,147 @@
 ---
 title: ONNX 导出与量化
-description: Torch-RecHub 模型 ONNX 导出与量化
+description: Torch-RecHub 字典输入模型的无侵入 ONNX 导出机制、双塔分拆导出与 INT8/FP16 量化基准测速
 ---
 
 # ONNX 导出与量化
 
-训练完成后，可以把模型导出为 `.onnx` 文件，用 ONNX Runtime 运行预测。先导出一份 FP32 模型，拿测试集里的一条记录与 PyTorch 对比分数。确认两边一致后，再根据推理设备尝试 INT8 或 FP16。[用同一条记录核对分数](/zh/serving/demo)
+Torch-RecHub 模型在 PyTorch 训练阶段接收 `{feature_name: Tensor}` 字典输入，而标准 ONNX 计算图要求扁平的位置张量参数。为此，框架在 `torch_rechub.utils.onnx_export` 中内置了反射提取器与 `ONNXWrapper` 适配层，无需修改原模型 `forward` 代码即可自动提取特征顺序、配置动态 Batch / 序列长度轴并导出 `.onnx` 文件，同时提供面向 CPU 的动态 `INT8` 量化与面向 GPU 的 `FP16` 转换工具。
 
-![用相同样本核对 PyTorch 和 ONNX 的预测，再按目标设备验证 INT8 或 FP16](/img/diagrams/zh/onnx_quantization_flow.svg)
+![先以相同测试样本核对 PyTorch 与 FP32 ONNX 预测一致性，再按目标硬件验证 INT8 或 FP16 量化模型](/img/diagrams/zh/onnx_quantization_flow.svg)
 
-## 安装依赖
+---
 
-ONNX 相关依赖是可选的，按需安装：
+## 安装可选依赖
 
 ```bash
-pip install "torch-rechub[onnx]"
+# 源码环境：uv sync --extra onnx
+python -m pip install "torch-rechub[onnx]"
 ```
 
-这组依赖包含 CPU 版 ONNX Runtime 和 FP16 转换工具。在 NVIDIA GPU 上做推理时，换成与本机 CUDA 和驱动匹配的 `onnxruntime-gpu`，用 `onnxruntime.get_available_providers()` 确认列表里有 `CUDAExecutionProvider`。
+`onnx` 依赖组包含 `onnx`、`onnxscript`、CPU 版 `onnxruntime` 以及半精度转换库 `onnxconverter-common`。若需在 NVIDIA GPU 上执行线上推理或测速，请按宿主机 CUDA 与 cuDNN 版本安装匹配的 `onnxruntime-gpu`，并通过 `onnxruntime.get_available_providers()` 确认已包含 `"CUDAExecutionProvider"`。
 
-## 导出 ONNX（训练器 export_onnx）
+---
 
-下面的 `trainer` 都指各自示例中已经训练好的训练器。默认根据特征定义生成示例输入。已有测试批次时，也可以传 `dummy_input`，让导出的字段形状和实际输入一致。启用动态 batch 后，同一模型可以一次预测一条或多条记录。
+## 导出 ONNX 模型
 
-### CTR（排序/精排）导出
+`CTRTrainer`、`MatchTrainer`、`MTLTrainer` 与 `SeqTrainer` 均内置了 `.export_onnx()` 方法。若未显式提供 `dummy_input`，导出器会自动扫描模型的 `Feature` 定义构造合法的示例输入张量；已有真实测试批次时，也可传入 `dummy_input=example_batch` 固定字段形状。
+
+### 1. 排序与多任务模型导出
 
 ```python
-from torch_rechub.trainers import CTRTrainer
+# 导出单任务排序模型（如 DeepFM、DCNv2、DIN）
+ctr_trainer.export_onnx("deepfm_fp32.onnx", dynamic_batch=True)
 
-# ... trainer.fit(train_dl, val_dl)
-trainer.export_onnx("deepfm.onnx")
+# 导出多任务联合模型（如 MMOE、PLE、ESMM）
+mtl_trainer.export_onnx("mmoe_fp32.onnx", dynamic_batch=True)
 ```
 
-### Matching（召回）导出：全模型 / 双塔分导
+### 2. 召回模型双塔分拆导出
 
-如果物品向量可以提前算好，分别导出两个塔。物品塔留给离线建索引的任务，用户塔用于处理新请求。也可以按 `MatchTrainer` 的默认模式导出完整模型。
+在生产召回链路中，物品向量由离线批处理周期性全量计算，用户向量则随线上请求实时推理，因此推荐通过 `mode` 参数将用户塔和物品塔导出为两个独立的 ONNX 文件（若省略 `mode` 则导出联合打分图）：
 
 ```python
-from torch_rechub.trainers import MatchTrainer
+# 仅导出用户塔计算图（输入仅包含 user_features 相关字段，输出归一化用户向量）
+match_trainer.export_onnx("user_tower.onnx", mode="user", dynamic_batch=True)
 
-# 导出用户塔（用于 user embedding）
-trainer.export_onnx("user_tower.onnx", mode="user")
-
-# 导出物品塔（用于 item embedding）
-trainer.export_onnx("item_tower.onnx", mode="item")
+# 仅导出物品塔计算图（输入仅包含 item_features 相关字段，输出归一化物品向量）
+match_trainer.export_onnx("item_tower.onnx", mode="item", dynamic_batch=True)
 ```
 
-### 多任务（MTL）导出
+### 3. 导出引擎回退机制与高级参数（`onnx_export_kwargs`）
+
+- **导出后端策略**：`CTRTrainer`、`MatchTrainer` 和 `MTLTrainer` 默认优先尝试 PyTorch 2.x 的 `torch.onnx.export(..., dynamo=True)`（使用 `dynamic_shapes` 描述动态批大小）；若遇到尚不支持 Dynamo 追踪的自定义算子或旧版环境，框架会自动无缝回退至 TorchScript 旧版导出器（使用 `dynamic_axes`）。对于需要动态批大小或动态序列长度的自回归模型，`SeqTrainer` 默认优先使用 TorchScript 导出器以保证最佳兼容性。
+- **透传原生参数**：如需显式控制导出后端（例如强制指定 `"dynamo": False`），可通过 `onnx_export_kwargs` 字典透传：
 
 ```python
-from torch_rechub.trainers import MTLTrainer
-
-trainer.export_onnx("mmoe.onnx")
-```
-
-### 导出参数与高级控制（onnx_export_kwargs）
-
-如果要指定 PyTorch 使用哪个导出器，把选项放在 `onnx_export_kwargs` 里。下面的 `dynamo=False` 会让 PyTorch 使用旧版导出器。Torch-RecHub 已设置的参数不能在这个字典里重复传入。
-
-```python
-trainer.export_onnx(
-    "model.onnx",
-    dynamic_batch=True,  # 动态 batch size（推荐）
-    onnx_export_kwargs={
-        "dynamo": False,  # 此处演示强制使用 legacy 导出器
-    },
+ctr_trainer.export_onnx(
+    "model_fp32.onnx",
+    dynamic_batch=True,
+    onnx_export_kwargs={"dynamo": False},  # 显式指定使用 TorchScript 旧版导出器
 )
 ```
 
-`f`、`input_names`、`output_names`、`opset_version`、`do_constant_folding`、`verbose` 和自动生成的 `dynamic_axes` 已由封装设置，不得在 `onnx_export_kwargs` 中重复传入，否则会抛出 `ValueError`。
+::: warning 托管参数不可重复传入
+文件路径 `f`、`input_names`、`output_names`、`opset_version`、`do_constant_folding`、`verbose` 以及自动推导的 `dynamic_axes` 已由 `ONNXExporter` 内部统一托管，切勿在 `onnx_export_kwargs` 中重复指定，否则会触发 `ValueError`。导出后可将 `.onnx` 文件拖入 [Netron](https://netron.app/) 直观核对输入张量名称、数据类型（离散索引为 `int64`，连续特征为 `float32`）与动态轴标识。
+:::
 
-多数模型可以先用默认导出器。CTR、Matching 和 MTL 会先尝试 Dynamo，用 `dynamic_shapes` 表示可变的批大小，失败时回到旧导出器的 `dynamic_axes`。如果当前 PyTorch 版本没有 `dynamo` 参数，封装会使用旧导出器。序列模型需要动态批大小或序列长度时，`SeqTrainer` 默认使用旧导出器，输入形状固定时可显式选择 Dynamo。
+---
 
-### 查看 ONNX 模型结构
+## 模型量化（INT8 / FP16）
 
-把导出的 `.onnx` 文件拖到 Netron，可以查看输入名、数据类型和张量形状。这些信息在准备 ONNX Runtime 的输入字典时用得上。[Netron](https://netron.app/)
+完成 `FP32` 模型导出并通过单样本数值对齐校验后（详见[端到端推理与检索校验](/zh/serving/demo)），可根据目标部署硬件通过 `torch_rechub.utils.quantization.quantize_model` 进一步压缩模型体积并提升吞吐：
 
-## ONNX 量化（Quantization）
+| 量化模式 | 推荐目标硬件 | 底层实现机制 | 适用边界 |
+| :--- | :--- | :--- | :--- |
+| `mode="int8"` | **CPU 推理节点** | 基于 ONNX Runtime `quantize_dynamic` 对线性层（`Gemm` / `MatMul`）等算子执行动态权重量化 | 无需校准数据集；面向常规单文件 `< 2 GB` 模型 |
+| `mode="fp16"` | **支持半精度的 GPU** | 基于 `onnxconverter-common` 将模型内部浮点权重与计算转换为 IEEE FP16 | 默认保留输入/输出端口为 `FP32`，上游调用代码无需改动 |
 
-选择哪种模式，先看模型最后在哪台机器上运行。
-
-- **CPU 推理**可以试 `int8`。它对线性层、矩阵乘法等支持的算子做动态量化。
-- **支持半精度的 GPU 推理**可以试 `fp16`。浮点权重占用的空间会变小，实际速度取决于显卡和模型用到的算子。
-
-这两个模式处理常规单文件 ONNX 模型。超过 2 GB 的外部权重模型和 GPU INT8 校准需要另外的工具。下面两个例子分别从同一份 `model_fp32.onnx` 开始。
-
-### 1) INT8 动态量化（推荐 CPU）
+### 1. CPU 动态 INT8 量化
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-quantize_model("model_fp32.onnx", "model_int8.onnx", mode="int8")
+quantize_model(
+    "deepfm_fp32.onnx",
+    "deepfm_int8.onnx",
+    mode="int8",
+    per_channel=False,     # 是否按输出通道独立计算量化比例因子
+    reduce_range=False,    # 在无 VNNI 指令集的老旧 CPU 上可设为 True 采用 7-bit 范围避免溢出
+    weight_type="qint8",   # 可选 "qint8"（有符号）或 "quint8"（无符号）
+)
 ```
 
-需要调整 INT8 权重的表示方式时，可设置以下参数。
-- `per_channel=True`：对权重启用 per-channel 量化
-- `reduce_range=True`：缩小量化时可用的整数范围
-- `weight_type="qint8"|"quint8"`：权重量化类型
+::: info ONNX Runtime 版本兼容说明
+- ONNX Runtime `>= 1.16` 已移除旧版 `optimize_model` 参数；如需在量化前执行图融合预处理，请先单独调用 `onnxruntime.quantization.shape_inference.quant_pre_process`。
+- 若在旧版 ONNX Runtime（`< 1.18`）中量化由 Dynamo 导出的模型时遇到 `Gemm` 节点形状推断冲突，可在导出阶段传入 `onnx_export_kwargs={"dynamo": False}` 重新导出后再执行 INT8 量化（ORT `>= 1.18` 会由框架在内存中自动清理冲突形状元数据）。
+:::
 
-旧脚本中的 `dynamic_int8`、`dynamic` 仍可作为 `int8` 的别名。需要只量化某些节点时，仍可传节点筛选参数。
-
-**旧脚本用了 `optimize_model=True` 怎么办？** ONNX Runtime 从 1.16 起移除了这个参数。如果需要预处理模型，先运行 ORT 的 `quant_pre_process()`，再量化。
-
-**Dynamo 导出的 Gemm 层在量化时遇到形状冲突怎么办？** ONNX Runtime 1.18 起，转换工具可以在内存中清理重复的形状信息，原始 ONNX 文件会保留。旧版 Runtime 遇到这个错误时，可以用 `onnx_export_kwargs={"dynamo": False}` 重新导出，再做量化。
-
-### 2) FP16 转换（推荐 GPU）
+### 2. GPU FP16 半精度转换
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-quantize_model("model_fp32.onnx", "model_fp16.onnx", mode="fp16")
+quantize_model(
+    "deepfm_fp32.onnx",
+    "deepfm_fp16.onnx",
+    mode="fp16",
+    keep_io_types=True,  # 默认 True：保持浮点输入/输出张量为 float32，离散 ID 保持 int64
+)
 ```
 
-默认的 `keep_io_types=True` 会让浮点输入和输出继续使用 FP32，因此调用方可以沿用原来的输入。整数类别 ID 仍用原类型。如果推理端也准备改用半精度浮点输入，传 `keep_io_types=False`，命令行对应 `--no-keep-io-types`。旧脚本使用的模式名 `float16` 也可继续使用。
+若上游推理网关本身已构造 `float16` 输入以进一步省去首尾 Cast 算子开销，可将 `keep_io_types` 设为 `False`（对应命令行 `--no-keep-io-types`）。
 
-## 脚本示例与基准测试（Benchmark）
+---
 
-下面的命令从仓库根目录运行，文件名替换成自己的模型路径。
+## 命令行转换与性能基准测试
 
-### 量化脚本
+仓库在 `examples/serving/` 下提供了开箱即用的量化转换脚本与延迟基准对比工具：
+
+### 1. 命令行一键量化
 
 ```bash
-python examples/serving/quantize_onnx.py --input model_fp32.onnx --output model_int8.onnx --mode int8
-python examples/serving/quantize_onnx.py --input model_fp32.onnx --output model_fp16.onnx --mode fp16
+# 生成 CPU INT8 动态量化模型
+uv run --extra onnx python examples/serving/quantize_onnx.py \
+    --input deepfm_fp32.onnx --output deepfm_int8.onnx --mode int8
+
+# 生成 GPU FP16 半精度模型
+uv run --extra onnx python examples/serving/quantize_onnx.py \
+    --input deepfm_fp32.onnx --output deepfm_fp16.onnx --mode fp16
 ```
 
-### 性能对比脚本
+### 2. 对比模型体积与推理延迟
 
-对比 FP32 / INT8 / FP16 的 **模型大小** 与 **推理耗时**：
+先将一批经过真实预处理的测试特征保存为 `.npz` 文件（键名与 ONNX 输入字段名一致，如 `np.savez("batch.npz", **x_batch)`），确保类别索引落在合法词表范围内，再运行基准对比脚本：
 
 ```bash
-python examples/serving/benchmark_onnx_quantization.py --fp32 model_fp32.onnx --int8 model_int8.onnx --inputs batch.npz
-python examples/serving/benchmark_onnx_quantization.py --fp32 model_fp32.onnx --fp16 model_fp16.onnx --inputs batch.npz --provider CUDAExecutionProvider
+# 在 CPU（单线程）上对比 FP32 与 INT8 的文件体积与端到端推理耗时
+uv run --extra onnx python examples/serving/benchmark_onnx_quantization.py \
+    --fp32 deepfm_fp32.onnx --int8 deepfm_int8.onnx --inputs batch.npz
+
+# 在 GPU 上对比 FP32 与 FP16 的推理延迟（需安装 onnxruntime-gpu）
+python examples/serving/benchmark_onnx_quantization.py \
+    --fp32 deepfm_fp32.onnx --fp16 deepfm_fp16.onnx \
+    --inputs batch.npz --provider CUDAExecutionProvider
 ```
 
-用 `batch.npz` 固定本次比较的输入。键与 ONNX 的输入名一致，例如 `np.savez("batch.npz", user_id=user_ids, item_id=item_ids)`。有类别 ID、掩码或序列长度时，传入经过训练时预处理的真实值，并保持各字段的数据类型。只有浮点输入的模型也可以省略 `--inputs`，此时脚本使用固定种子的随机数。
-
-同一批样本会依次送入各个模型。如果 FP16 模型改变了浮点输入类型，脚本会做相应的类型转换。GPU 模式会检查 CUDA provider 是否已注册，具体算子在哪个设备执行仍取决于模型和 Runtime。
-
-结果中的文件大小只统计 `.onnx` 本身。CPU 算子固定使用一个线程，计时包含输入和输出的拷贝。比较速度之后，还要在同一份验证集上检查量化前后的指标，例如排序模型的 AUC 和 LogLoss。
-
+完成推理吞吐测速后，务必在留出的完整验证集或测试集上核算量化前后的业务指标（如排序任务的 **ROC-AUC** 与 **LogLoss**），确认精度损失在业务可接受阈值之内再行上线。

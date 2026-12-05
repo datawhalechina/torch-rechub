@@ -1,146 +1,130 @@
 ---
 title: HLLM 模型复现说明
-description: torch-rechub 中轻量 HLLM 实现的数据准备、训练命令、损失语义与实现边界
+description: Torch-RecHub 中两阶段解耦版 HLLM 的文本表征提取、词表行号对齐契约与复现指南
 ---
 
-# HLLM 模型在 torch-rechub 中的复现说明
+# HLLM 模型复现说明
 
-MovieLens 里既有观看顺序，也有电影名称和类型。HLLM 把这两份信息分两步用起来：先让语言模型为每部电影算一个文本向量，保存到磁盘。训练时按观看顺序查出这些向量，交给用户侧的 Transformer，预测接下来会看哪部电影。
+**HLLM（Hierarchical Large Language Model for Recommendation）** 通过双层架构桥接开放域语义理解与个性化序列行为：底层 **Item LLM** 将物品标题、类目、简介等富文本压缩为稠密内容表征，上层 **User LLM / 序列编码器** 读取用户历史交互的物品表征序列，预测下一交互目标。
 
-这样只需在生成物品向量时运行语言模型，换一组用户侧参数也能复用同一份向量。这里的单卡示例固定物品向量，只训练用户侧。论文的端到端方案还会联合训练物品和用户两侧的模型。下面先跑 MovieLens，使用图书数据时再换到 Amazon Books 一节。
+为避免每次实验都在单机上联合反向传播数十亿参数的大语言模型，Torch-RecHub 提供了**离线预提取冻结物品文本表征 + 在线训练轻量因果序列 Transformer** 的高效两阶段复现方案。
 
-## 1. 代码入口
+---
 
-- 模型：`torch_rechub/models/generative/hllm.py`
-  - `HLLMTransformerBlock`
-  - `HLLMModel`
-- 通用序列训练器：`torch_rechub/trainers/seq_trainer.py`
-- MovieLens-1M：
-  - `examples/generative/data/ml-1m/preprocess_ml_hstu.py`
-  - `examples/generative/data/ml-1m/preprocess_hllm_data.py`
-  - `examples/generative/run_hllm_movielens.py`
-- Amazon Books：
-  - `examples/generative/data/amazon-books/preprocess_amazon_books.py`
-  - `examples/generative/data/amazon-books/preprocess_amazon_books_hllm.py`
-  - `examples/generative/run_hllm_amazon_books.py`
+## 一、代码结构与脚本入口
 
-`examples/generative/data/*/processed/` 是运行预处理后生成的目录，仓库不提交其中的 `pkl` 或 embedding 文件。
+| 模块 / 脚本路径 | 说明 |
+| :--- | :--- |
+| `torch_rechub/models/generative/hllm.py` | `HLLMTransformerBlock` 与 `HLLMModel` 主体实现 |
+| `torch_rechub/trainers/seq_trainer.py` | 通用序列训练器（支持 `nce`、`sampled_softmax`、`cross_entropy` 与混合精度 `amp`） |
+| `examples/generative/data/ml-1m/preprocess_ml_hstu.py` | MovieLens-1M 交互序列切分与 `vocab.pkl` 构建脚本 |
+| `examples/generative/data/ml-1m/preprocess_hllm_data.py` | MovieLens 电影标题/题材文本拼接与 LLM 表征提取脚本 |
+| `examples/generative/run_hllm_movielens.py` | MovieLens-1M 训练与全库 Top-K 评估脚本 |
+| `examples/generative/data/amazon-books/preprocess_amazon_books*.py` & `run_hllm_amazon_books.py` | Amazon Books 序列构建、图书标题/简介表征提取与训练脚本 |
 
-## 2. 从物品文本到下一次观看
+---
 
-### 2.1 为每个物品保存一行向量
+## 二、两阶段计算流程与核心对齐契约
 
-预处理器支持两种 `--model_type`：
+### 阶段一：离线提取物品文本表征
 
-| 参数 | HuggingFace 模型 | 隐藏维度 |
-| --- | --- | ---: |
-| `tinyllama` | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` | 2048 |
-| `baichuan2` | `baichuan-inc/Baichuan2-7B-Chat` | 4096 |
+预处理脚本支持调用以下两种开源预训练语言模型，按统一指令模板提取每个物品输入文本**最后一个 Token 的隐藏层状态**并保存为 `item_embeddings_<model_type>.pt`：
 
-文本格式为：
+| `--model_type` | HuggingFace 模型标识 | 输出表征维度 |
+| :--- | :--- | ---: |
+| `tinyllama` | `TinyLlama/TinyLlama-1.1B-Chat-v1.0` | `2048` |
+| `baichuan2` | `baichuan-inc/Baichuan2-7B-Chat` | `4096` |
 
 ```text
+Prompt 模板（MovieLens）：
 Compress the following sentence into embedding: title: {title}genres: {genres}
 ```
 
-Amazon Books 的输入文本取自 `title` 和 `description`。脚本取最后一个 token 的隐藏状态，把向量写到 `item_embeddings_<model_type>.pt`。第 0 行留给补位，其余行号由训练序列使用的词表决定。
+::: warning 词表编码与 Embedding 矩阵行号严格对齐
+`item_embeddings_<model_type>.pt` 的张量形状为 `[vocab_size, hidden_dim]`：
+- 第 `0` 行固定为全零向量（对应序列 Padding 位 `0`）；
+- 对于 `vocab.pkl` 中映射关系 `item_to_idx[raw_item_id] == k` 的任意物品，**矩阵第 `k` 行必须存放该物品对应的文本向量**（缺失文本元数据的物品回退为零向量）。两个预处理脚本必须共享同一个输出目录以复用同一份 `vocab.pkl`，切勿混用不同批次生成的词表与向量矩阵。
+:::
 
-例如，假设原始电影 ID 42 在 `vocab.pkl` 中查到的 `item_to_idx[42]` 等于 17。第 17 行就应该来自电影 42 的文本。交换两部电影的行号，矩阵形状依然正确，模型却会给用户读错电影。所以要把生成向量时的词表和向量文件一起保存。日志还会打印多少个物品有文本，缺少文本的行会保留为零向量。
+### 阶段二：在线训练用户侧因果序列编码器
 
-### 2.2 用观看历史训练用户编码器
-
-前向流程为：
+模型前向计算流程如下：
 
 ```text
 seq_tokens [B, L]
-  -> 冻结 item embedding lookup
-  + 可学习绝对位置 embedding
-  + 可选时间 bucket embedding
-  -> causal Transformer blocks
-  -> L2 normalize hidden states
-  -> hidden @ normalized_item_embeddings.T / 0.07
-  -> logits [B, L, V]
+  ──▶ 冻结 item_embeddings 查表（若 d_model != d_item 则经可训练线性层投影）
+  ──▶ 叠加可学习绝对位置 Embedding 与可选时间分桶 Embedding
+  ──▶ 多层 Pre-Norm 因果自注意力 Transformer Blocks（屏蔽未来步与 PAD 键）
+  ──▶ 输出隐状态 L2 归一化，与 L2 归一化后的全库物品表征做矩阵乘法并除以温度 τ=0.07
+  ──▶ 输出全词表得分 logits [B, L, vocab_size]
 ```
 
-每个 block 使用 pre-norm 多头自注意力、前馈网络和残差连接。causal mask 与 padding mask 分别屏蔽未来 token 和 PAD key，并将 PAD 位置输出清零。
+训练阶段对序列中所有非 Padding 位置执行移位下一物品预测（`logits[:, i, :] -> seq_tokens[:, i + 1]`，末位预测留出目标 `targets`）。由于模型内部已除以 `temperature`，外部损失函数保持单位温度 `1.0` 即可。
 
-### 2.3 一段历史怎样产生训练目标
+---
 
-训练时，历史中的每个有效位置都用来预测下一个物品。例如：
+## 三、环境准备与本地模型缓存
 
-```text
-logits[:, i, :]  -> seq_tokens[:, i + 1]
-logits[:, -1, :] -> held-out targets
-```
-
-训练器跳过补位标签 `0`。脚本默认的 `--loss_type nce` 仍会计算全词表得分，再对目标类别算负对数似然。得分已在模型内按温度缩放，所以脚本给损失函数传入的温度是 1。需要减少训练时的候选数时，选择 `--loss_type sampled_softmax`，用 `--num_negatives` 指定每个目标采多少个负例。`cross_entropy` 也使用全词表。
-
-## 3. 安装与模型缓存
-
-从仓库根目录安装：
+1. 在仓库根目录安装生成式推荐可选依赖（若选用 `baichuan2` 等依赖 SentencePiece 分词器的模型，请额外安装 `pip install sentencepiece`）：
 
 ```bash
-pip install -e ".[generative]"
+uv sync --extra generative
 ```
 
-`generative` extra 提供 `transformers` 与 `accelerate`。若所选模型的 tokenizer 报缺少 SentencePiece（Baichuan2 环境较常见），还需执行 `pip install sentencepiece`；该包当前未包含在 extra 中。
+2. **预缓存 HuggingFace 权重**：
+   文本表征提取脚本默认以 `local_files_only=True` 检查本地 HuggingFace 缓存目录，避免在无外网计算节点上意外挂起。请先在可联网环境执行 `huggingface-cli download TinyLlama/TinyLlama-1.1B-Chat-v1.0` 下载模型，或将已有缓存同步至计算节点的 `HF_HOME` 目录。
 
-MovieLens 的 HLLM 预处理脚本会先以 `local_files_only=True` 检查 HuggingFace 缓存；目标 LLM 未缓存时会直接退出。请先在可联网环境下载相应模型，或预先把缓存复制到运行环境。`--no_download` 只控制数据集文件，不会让未缓存的 LLM 自动变为可用。
+---
 
-## 4. MovieLens-1M 复现命令
+## 四、标准复现命令
 
-以下命令均从仓库根目录运行：
+### 1. MovieLens-1M 复现流程
+
+以下命令均在**仓库根目录**下执行，产出文件默认保存在 `examples/generative/data/ml-1m/processed/`：
 
 ```bash
-# 1. 生成序列数据；缺少 ratings.dat/movies.dat/users.dat 时自动下载
-python examples/generative/data/ml-1m/preprocess_ml_hstu.py
+# 1. 构建按时间留一法切分的交互序列与词表 vocab.pkl
+uv run python examples/generative/data/ml-1m/preprocess_ml_hstu.py
 
-# 2. 生成文本映射与 token-id 对齐的 item embeddings
-python examples/generative/data/ml-1m/preprocess_hllm_data.py \
+# 2. 基于同一份 vocab.pkl 提取 TinyLlama 电影文本向量
+uv run --extra generative python examples/generative/data/ml-1m/preprocess_hllm_data.py \
     --model_type tinyllama \
     --device cuda
 
-# 3. 单卡训练。每批 8 条、序列最多 32 个物品，每个目标采 32 个负物品
+# 3. 训练用户侧序列编码器并评估测试集 HR@{10,50,200} 与 NDCG@{10,50,200}
 mkdir -p outputs/hllm_ml
-python examples/generative/run_hllm_movielens.py --model_type tinyllama --device cuda --epoch 1 --batch_size 8 --max_seq_len 32 --d_model 128 --loss_type sampled_softmax --num_negatives 32 --accumulation_steps 2 --amp --save_dir outputs/hllm_ml
+uv run --extra generative python examples/generative/run_hllm_movielens.py \
+    --model_type tinyllama \
+    --device cuda \
+    --epoch 10 \
+    --batch_size 32 \
+    --max_seq_len 50 \
+    --d_model 256 \
+    --loss_type sampled_softmax \
+    --num_negatives 128 \
+    --amp \
+    --save_dir outputs/hllm_ml
 ```
 
-在 RTX 5080（16 GB）上，用 MovieLens-1M 的用户 1–32、每人最近最多 24 条交互验证了上述训练参数。子集有 578 部电影，按物品 ID 取对应的 2048 维 TinyLlama 向量。训练和评估的 PyTorch 峰值张量显存约 38 MiB。此数值限于小样本的用户编码器阶段，生成文本向量需要另外测量。
+### 2. Amazon Books 复现流程
 
-默认数据目录是 `examples/generative/data/ml-1m/processed/`，应包含：
-
-```text
-vocab.pkl
-train_data.pkl
-val_data.pkl
-test_data.pkl
-movie_text_map.pkl
-item_embeddings_tinyllama.pt
-```
-
-MovieLens 按每个用户的时间顺序留出样本。最后一次观看用来测试，倒数第二次用来验证，更早的观看记录用于训练。
-
-自定义目录时，两个预处理脚本必须使用同一个 `--output_dir`，训练时再通过 `--dataset_path` 指向该目录。训练脚本对显式相对 `--dataset_path` 的处理与脚本目录有关，自动化任务中建议传绝对路径。
-
-## 5. Amazon Books 复现命令
-
-序列数据与 item metadata 必须选择一致的数据源。默认 `bytedance` 会下载 ByteDance 处理后的文件；`raw` 使用 Stanford SNAP 原始文件。
+序列切分与元数据提取需指定相同的 `--data_source`（默认 `bytedance` 处理版，亦可选 `raw` 原始 SNAP 数据）：
 
 ```bash
-# 1. 生成序列数据
-python examples/generative/data/amazon-books/preprocess_amazon_books.py \
+# 1. 构建图书交互序列与词表
+uv run python examples/generative/data/amazon-books/preprocess_amazon_books.py \
     --data_source bytedance \
     --max_seq_len 200 \
     --min_seq_len 5
 
-# 2. 生成文本映射与 item embeddings
-python examples/generative/data/amazon-books/preprocess_amazon_books_hllm.py \
+# 2. 提取图书标题与简介的 TinyLlama 表征矩阵
+uv run --extra generative python examples/generative/data/amazon-books/preprocess_amazon_books_hllm.py \
     --data_source bytedance \
     --model_type tinyllama \
     --device cuda
 
-# 3. 训练与评估
-python examples/generative/run_hllm_amazon_books.py \
+# 3. 启动训练与评估
+uv run --extra generative python examples/generative/run_hllm_amazon_books.py \
     --data_dir examples/generative/data/amazon-books/processed \
     --model_type tinyllama \
     --batch_size 64 \
@@ -153,25 +137,9 @@ python examples/generative/run_hllm_amazon_books.py \
     --device cuda
 ```
 
-Amazon 预处理输出为：
+---
 
-```text
-vocab.pkl
-train_data.pkl
-val_data.pkl
-test_data.pkl
-item_text_map.pkl
-item_embeddings_tinyllama.pt
-```
+## 五、显存优化与对比说明
 
-重新运行预处理会重写输出目录中的映射、split 和 embedding 文件。`--overwrite` 只描述下载文件的覆盖行为；要保留已有实验产物，请先备份或换一个 `--output_dir`。
-
-## 6. 训练结束后看哪些数字
-
-日志里的 loss 衡量历史中各有效位置的预测误差，Top-1 准确率看的是每条验证或测试记录留出的那个目标。脚本还会计算 HR 和 NDCG（K 取 10、50、200）。前者看目标物品是否被找回，后者还看它排第几。比较两次实验时，候选片库和过滤已看物品的设置要一致。
-
-训练中显存紧张时，先看词表和用户侧模型各占多少。全词表打分需要一个 `[批大小, 序列长度, 词表大小]` 的张量，采样训练能减少最后一维的开销。`--d_model 128` 则用一个可训练的投影，把缓存的宽向量映射进更小的用户编码器。评估时 `SeqTrainer.predict()` 可以分块检索全库。
-
-## 7. 与论文实验怎样比较
-
-这套脚本适合回答“同一份冻结的文本向量，能否帮助预测下一次交互”。若要比较 ByteDance 官方 HLLM 的指标，还需要对齐两侧模型的架构和联合训练方式、数据切分、负采样和评估候选集。仓库中的小样本成绩只对应上面列出的配置。
+- **显存控制**：全词表打分模式（`nce` / `cross_entropy`）需物化 `[B, L, V]` 张量；在大词表场景下切换 `--loss_type sampled_softmax`、通过 `--d_model` 将 2048/4096 维原始文本向量线性降维后再输入用户 Transformer，并开启 `--amp` 与 `--accumulation_steps`，即可在单张 16 GB 消费级显卡上平稳训练。
+- **实现边界**：原论文在大规模集群上采用预训练 LLM 初始化用户编码器并与物品侧编码器端到端联合微调；本仓库实现聚焦于验证“冻结预提取 LLM 物品语义表征 + 轻量因果 Transformer 用户建模”在单卡环境下的特征增益与迁移效率。

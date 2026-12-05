@@ -1,70 +1,78 @@
 ---
 title: 生产部署导览
-description: Torch-RecHub 模型部署指南
+description: Torch-RecHub 离线索引构建、在线双塔 ANN 召回与 ONNX 精排推理架构导览
 ---
 
 # 生产部署导览
 
-训练结束后，排序和召回用到的文件不同。DeepFM 给一对用户和物品打分，部署时要带上模型、特征词表和归一化参数。DSSM 要先从物品库里找到候选，因此还要提前算好物品向量，把索引和对应的物品 ID 表一起保存。
+在工业级推荐服务中，模型训练完成后的上线形态因所处链路阶段而异：
+- **候选召回阶段（Matching）**：采用“**离线构建物品索引 + 在线单塔查询**”的两步解耦模式。定时离线任务运行物品塔计算全库物品表征，写出向量索引与同序的业务物品 ID 映射表；在线服务收到请求后，仅执行一次用户塔得到查询向量，通过 ANN 索引毫秒级取回候选 ID。
+- **点击率与精排阶段（Ranking / MTL）**：采用“**在线特征组装 + ONNX Runtime 批量打分**”模式。在线服务复用离线训练固化的类别词表与数值归一化参数，将用户特征与候选物品特征组装成输入批次，交由导出（及量化）后的 ONNX 模型一次性输出排序分数。
 
-第一次尝试，可以先用同一条记录比较 PyTorch 和 ONNX 的排序分数，或用一个用户向量查回电影 ID。这两步都可以在本地完成。[用训练好的模型做预测](/zh/serving/demo)
+![离线为物品构建向量索引、在线按用户向量召回候选并交由精排模型打分的完整部署流程](/img/diagrams/zh/serving_pipeline.svg)
 
-## 部署流程概览
+---
 
-![离线为物品建索引，在线按用户向量召回候选，再给候选排序](/img/diagrams/zh/serving_pipeline.svg)
+## 核心部署产物清单
 
-## 快速开始
+上线前需按版本成套归档模型文件与预处理元数据，确保训练与线上推理的特征编码严格一致：
 
-### 1. ONNX 导出
+| 推荐阶段 | 必须成套保存的部署产物 | 用途说明 |
+| :--- | :--- | :--- |
+| **精排 / 多任务** | `model.onnx`（FP32 / INT8 / FP16）+ 类别词表 `vocabs` + 数值缩放器 `scaler` | 在线编码请求特征并交由 ONNX Runtime 计算点击/转化概率 |
+| **双塔候选召回** | `user_tower.onnx` + 离线向量索引文件（如 `item.index`）+ 同序物品 ID 映射表 `item_ids.npy`（及用户侧词表） | 在线运行 `user_tower.onnx` 产出用户向量，查询索引并将返回的矩阵行号还原为业务 `item_id` |
 
-排序模型可以整体导出。双塔召回一般把两个塔分开，离线用物品塔建索引，请求到来时只运行用户塔。下面的 `ctr_trainer` 和 `match_trainer` 分别指已经训练好的两种训练器。[导出参数](/zh/serving/onnx)
+---
+
+## 三步快速接入
+
+### 1. 导出标准 ONNX 计算图
+
+各内置训练器均提供无侵入的 `.export_onnx()` 接口，底层自动利用反射解析特征签名并将 `{feature_name: Tensor}` 字典输入包装为 ONNX 标准位置张量输入（完整配置见[ONNX 导出与量化](/zh/serving/onnx)）：
 
 ```python
-# 接在已训练的排序示例后，ctr_trainer 是持有最佳权重的训练器
-ctr_trainer.export_onnx("model_fp32.onnx")
+# 1. 排序或多任务模型整体导出（支持动态 Batch Size）
+ctr_trainer.export_onnx("deepfm_fp32.onnx")
 
-# 双塔模型分别导出
-# 接在已训练的召回示例后，使用该模型的 match_trainer
+# 2. 双塔召回模型拆分为独立的用户塔与物品塔分别导出
 match_trainer.export_onnx("user_tower.onnx", mode="user")
 match_trainer.export_onnx("item_tower.onnx", mode="item")
 ```
 
-### 2. 模型量化
+### 2. 按目标推理硬件执行模型量化
 
-先保留原始 FP32 文件。目标设备是 CPU 时可以试 INT8，支持半精度的 GPU 可以试 FP16。两者各用同一批真实样本与 FP32 比较分数和耗时，再决定上线用哪份模型。
+在保留原始 `FP32` 基准模型的前提下，可根据线上推理实例的硬件形态选择动态 `INT8`（CPU）或 `FP16`（GPU）压缩体积与延迟：
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-# INT8 量化（推荐 CPU）
-quantize_model("model_fp32.onnx", "model_int8.onnx", mode="int8")
+# 面向 CPU 推理服务的动态 INT8 权重量化
+quantize_model("deepfm_fp32.onnx", "deepfm_int8.onnx", mode="int8")
 
-# FP16 量化（推荐 GPU）
-quantize_model("model_fp32.onnx", "model_fp16.onnx", mode="fp16")
+# 面向支持半精度加速的 GPU 推理服务的 FP16 转换
+quantize_model("deepfm_fp32.onnx", "deepfm_fp16.onnx", mode="fp16")
 ```
 
-### 3. 向量检索
+### 3. 构建并查询 ANN 向量索引
 
-下面用 Faiss 给物品向量建索引，再用用户向量查前 10 个候选。这里的 `ids` 是物品向量的行号，用建索引时的物品 ID 表就能换回原始 ID。[向量索引](/zh/serving/vector_index)
-
-```bash
-pip install "torch-rechub[faiss]"
-```
+通过 `torch_rechub.serving.builder_factory` 统一封装的上下文管理器接口，可在不改动业务检索逻辑的前提下无缝切换 **Faiss**、**Annoy** 或 **Milvus** 三种向量检索后端（详见[向量检索封装](/zh/serving/vector_index)）：
 
 ```python
 from torch_rechub.serving import builder_factory
 
-# 创建 FAISS 索引
-builder = builder_factory("faiss", index_type="HNSW", metric="IP")
+builder = builder_factory("faiss", index_type="HNSW", metric="IP", m=32, efSearch=64)
 
 with builder.from_embeddings(item_embeddings) as indexer:
-    ids, scores = indexer.query(user_embeddings, top_k=10)
-    indexer.save("item.index")
+    row_ids, scores = indexer.query(user_embeddings, top_k=20)
+    indexer.save("item_hnsw.index")
 ```
 
-## 接入自己的服务
+---
 
-排序请求到达后，用训练时保存的词表和归一化参数处理候选物品的特征，再交给 ONNX Runtime 打分。推荐列表按分数排序返回。
+## 上线前数值与检索校验
 
-召回分两个时间点。离线更新物品库时，物品塔为每件物品生成向量，写出索引和同一顺序的 ID 表。线上请求只需用用户塔生成当前用户的向量，查询这份索引并返回候选 ID。项目提供导出和查询接口，接收请求的 API 由业务服务实现。
+将模型推入生产网关之前，建议先在本地执行两项端到端回归检查：
+1. 取同一条留出测试样本，断言 `PyTorch eval()` 与 `ONNX Runtime` 的输出分数在浮点容差（如 `rtol=1e-4`）内一致；若启用了 INT8/FP16 量化，进一步在完整验证集上核对 AUC 与 LogLoss 无显著退化。
+2. 对双塔召回索引执行一次单用户查询，核对返回的矩阵行号经 `item_ids.npy` 转换后指向正确的业务物品。
 
+可直接复制运行的完整校验代码请查看[端到端推理与检索校验](/zh/serving/demo)。

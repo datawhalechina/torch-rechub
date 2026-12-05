@@ -1,55 +1,69 @@
 ---
 title: 贡献指南
-description: Torch-RecHub 项目贡献指南，包括 Bug 报告、功能请求和 Pull Request 流程
+description: Torch-RecHub Issue 反馈规范、开发环境搭建、单元测试、代码格式化与新增推荐模型指南
 ---
 
 # 贡献指南
 
-发现示例跑不通、教程少了一步，或想给项目补一个模型，都可以提 Issue 或 PR。报告问题时，请写明运行的示例、Python 和 PyTorch 版本，附上触发问题的命令和报错。这样别人可以从同一步开始排查。[项目 Issues](https://github.com/datawhalechina/torch-rechub/issues)
+感谢你对 Torch-RecHub 的关注与贡献！无论是修复文档错漏、报告 Bug、优化底层算子性能，还是复现并贡献新的推荐系统论文模型，我们都非常欢迎提交 Issue 或 Pull Request。
 
-## 准备本地环境
+---
 
-先在 GitHub 上 Fork 仓库，把下面的 `YOUR_USERNAME` 换成自己的账号，再克隆代码、创建分支。
+## 一、报告问题与功能建议（Issues）
+
+提交 [GitHub Issue](https://github.com/datawhalechina/torch-rechub/issues) 时，请尽量提供以下信息以便快速定位复现：
+- **运行环境**：操作系统、Python 版本、`torch` 版本、加速设备类型（CPU / CUDA / ROCm / 昇腾 NPU）；
+- **最小复现步骤**：执行的脚本命令、传入参数或最小代码片段；
+- **完整报错堆栈**：终端输出的完整 Traceback 与预期行为对比。
+
+---
+
+## 二、准备本地开发环境
+
+1. 在 GitHub 页面右上角 **Fork** 本仓库至个人账号，克隆到本地并基于 `main` 创建特性分支：
 
 ```bash
-# 1. Fork 并克隆仓库
 git clone https://github.com/YOUR_USERNAME/torch-rechub.git
 cd torch-rechub
-
-git switch -c pr/update-guide
+git switch -c feat/your-feature-name
 ```
 
-改文档和改 Python 代码用到的工具不同。选这次改动对应的一节即可。
+2. 根据本次改动范围配置对应的开发工具链：
+   - **修改 Python 核心库、示例或测试**：使用 `uv` 同步开发组依赖（如需测试可选模块，附加对应的 `--extra`，如 `--extra onnx` 或 `--extra all`）：
+     ```bash
+     uv sync --group dev
+     ```
+   - **修改中英文文档站（`docs/`）**：安装 Node.js 依赖并启动本地热更新预览：
+     ```bash
+     npm ci
+     npm run docs:dev
+     ```
 
-## 修改文档
+---
 
-中文页面放在 `docs/zh/`，英文对应页面在 `docs/en/`。如果改动影响操作步骤或参数，也要同步另一种语言。在仓库根目录运行：
+## 三、代码开发与质量检查规范
+
+### 1. 新增推荐模型的标准清单
+
+在 `torch_rechub/models/<task>/` 下贡献新模型时，建议对齐同目录现有模型的工程结构：
+- 继承 `torch.nn.Module`，文件头部注明原论文标题、会议/年份及论文链接；
+- 类与构造函数的 Docstring 清晰说明每个参数的类型、含义及输入张量约束，并在对应子包的 `__init__.py` 中导出类名；
+- 在 `examples/` 对应目录下提供基于仓库内置样本即可跑通的最小示例脚本；
+- 在 `tests/` 下补充覆盖前向输出形状、Trainer 训练一步收敛性及（如适用）ONNX 导出兼容性的单元测试。
+
+### 2. 运行单元测试
+
+提交代码前请在本地执行 `pytest` 确保测试通过：
 
 ```bash
-npm ci
-npm run docs:build
+# 运行常规单元测试与端到端测试（排除外部服务集成测试）
+uv run pytest -m "not integration"
+
+# 针对特定模块运行测试并生成覆盖率报告
+uv run pytest tests/test_e2e_ranking.py --cov=torch_rechub
 ```
 
-编辑时可用 `npm run docs:dev` 边写边看。提交前打开改过的页面，点一下相关链接。如果你改的是示例，按新的步骤跑一遍，确认输出与文中描述一致。
-
-## 修改 Python 代码
-
-在仓库根目录运行 `uv sync` 安装开发依赖。改动涉及可选功能时，一起安装对应的依赖，例如用 `uv sync --extra onnx` 准备 ONNX 导出环境。
-
-新增模型可以参考同一任务下的现有实现，在 `examples/` 放一个使用示例，给出需要的特征、启动命令和运行结果。修复已有模型时，先用能复现问题的小样本验证，再运行相关测试。
-
-```bash
-# 运行所有测试
-uv run pytest
-
-# 运行特定测试文件
-uv run pytest tests/test_e2e_ranking.py
-
-# 运行并生成覆盖率报告
-uv run pytest --cov=torch_rechub
-```
-
-多数测试直接在本机运行。要检查 Milvus 集成，先启动本地 Milvus 服务，再在 PowerShell 中运行：
+如需验证 Milvus 向量检索集成测试，可在本地启动 Milvus 服务后开启环境变量运行：
 
 ```powershell
 # PowerShell
@@ -57,12 +71,32 @@ $env:RUN_MILVUS_TESTS = "1"
 uv run --extra milvus pytest tests/test_serving.py -m integration
 ```
 
-提交 Python 改动前，运行 `uv run python config/format_code.py` 格式化代码，再检查本次差异。
+### 3. 代码格式化与静态检查
 
-## 提交 Pull Request
+项目使用 `isort`、`yapf` 与 `flake8` 维护统一代码风格（单行上限 248 字符，Google 风格缩进）。提交前请执行内置格式化脚本一键规整代码：
 
-1. 用一句话写清改动，例如 `docs: 补充排序示例的数据路径` 或 `fix: 修正序列特征的掩码`。
-2. 用 `git push -u origin pr/update-guide` 推送到自己的 Fork。如果分支名不同，换成自己的分支名。
-3. 在 GitHub 上向原仓库的 `main` 分支创建 PR。按模板写明原先遇到什么问题、改了哪里、用什么命令验证。有相关 Issue 时附上编号。
+```bash
+uv run python config/format_code.py
+```
 
-参与讨论时请遵守项目的[行为准则](https://github.com/datawhalechina/torch-rechub/blob/main/CODE_OF_CONDUCT.md)。
+---
+
+## 四、文档修改与双语同步规范
+
+文档源码位于 `docs/zh/`（简体中文）与 `docs/en/`（英文），侧边栏与导航配置位于 `docs/.vitepress/config.mts`。
+- 若改动涉及 API 参数、操作步骤或新增页面，请同步更新中英文两侧对应文档；
+- 提交文档改动前，请务必在本地执行完整静态构建校验，确保无死链、无 LaTeX 公式语法错误及 Vue 标签解析异常：
+
+```bash
+npm run docs:build
+```
+
+---
+
+## 五、提交 Pull Request
+
+1. 使用清晰的语义化提交信息（例如 `feat(ranking): add FinalMLP model`、`fix(din): mask padded history positions` 或 `docs: refine matching model guide`）；
+2. 将分支推送至个人 Fork 仓库：`git push -u origin feat/your-feature-name`；
+3. 向主仓库 `datawhalechina/torch-rechub` 的 `main` 分支发起 Pull Request，按 PR 模板填写改动背景、核心变更点与本地验证命令，并关联相关 Issue 编号。
+
+参与社区协作请遵守项目[行为准则（Code of Conduct）](https://github.com/datawhalechina/torch-rechub/blob/main/CODE_OF_CONDUCT.md)。

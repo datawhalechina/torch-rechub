@@ -1,67 +1,85 @@
 ---
 title: 模型库导览
-description: Torch-RecHub 模型库概述
+description: Torch-RecHub 30+ 推荐模型分类全景矩阵、选型路线与统一调用范式
 ---
 
 # 模型库导览
 
-从日志里挑一条样本，就能判断该从哪类模型开始。假设你在做电影推荐：
+Torch-RecHub 在统一的 `torch.nn.Module` 与 `{feature_name: Tensor}` 输入契约下实现了 **34 种**经典与前沿推荐模型，按工业界推荐系统链路划分为**候选召回、点击率预估/精排、多任务联合学习、序列与生成式推荐**四大板块。
 
-| 想回答的问题 | 需要的数据 | 从这里开始 |
-| --- | --- | --- |
-| 从片库里先找出哪几百部电影？ | 用户看过的电影，以及片库中的候选电影 | [召回模型](/zh/models/matching)。DSSM 分别计算用户向量和电影向量，按相似度找候选。 |
-| 候选电影里，哪一部该排在前面？ | 每次曝光的用户、电影、上下文和点击标签 | [排序模型](/zh/models/ranking)。DeepFM 给每条曝光打一个分，候选电影可以按这个分数排序。 |
-| 用户会不会点开？点开后又会不会付费？ | 同一次曝光上的点击和转化标签 | [多任务模型](/zh/models/mtl)。SharedBottom 为每个目标输出一列预测，ESMM 还能利用点击与后续转化的关系。 |
-| 看过这几部电影之后，下一部可能是什么？ | 每个用户按时间排列的观看记录 | [生成式推荐模型](/zh/models/generative)。HSTU 根据历史给电影打分，TIGER 逐步生成下一部电影的语义 ID。 |
+---
 
-## 模型选择指南
+## 全库模型分类矩阵
 
-第一次跑排序可以从 DeepFM 开始，有了按时间排序的用户历史，再试 DIN 怎样用候选电影给历史行为分配权重。做召回时，先用 DSSM 跑通从训练到向量检索的过程。如果希望“悬疑片”和“动画片”两种兴趣都能召回候选，可以再试 MIND 的多兴趣向量。
+| 领域板块 | 技术子方向 | 内置模型类 | 核心建模机制 | 配套训练器 |
+| :--- | :--- | :--- | :--- | :--- |
+| **[候选召回](/zh/models/matching)** | 双塔与采样纠偏 | `DSSM`、`FaceBookDSSM`、`YoutubeDNN`、`YoutubeSBC` | 用户塔与物品塔解耦表征、Pair/List-wise 训练与批内流行度采样纠偏 | `MatchTrainer` |
+| | 多兴趣动态路由 | `MIND`、`ComiRec-DR`、`ComiRec-SA`、`SINE` | 胶囊网络动态路由、多头自注意力或稀疏概念原型提取多路兴趣向量 | `MatchTrainer` |
+| | 会话与序列召回 | `GRU4Rec`、`NARM`、`STAMP`、`SASRec` | 基于 GRU、长短期记忆优先级或因果自注意力建模时序下一物品表征 | `MatchTrainer` |
+| **[排序 / CTR](/zh/models/ranking)** | 显式与隐式特征交叉 | `WideDeep`、`DeepFM`、`AFM`、`DeepFFM`、`FatDeepFFM`、`FiBiNet`、`DCN`、`DCNv2`、`EDCN`、`AutoInt` | 二阶内积/双线性交互、SENET 字段加权、高阶多项式交叉网络与多头自注意力 | `CTRTrainer` |
+| | 用户行为序列精排 | `DIN`、`DIEN`、`BST` | 基于候选物品的目标注意力（Target Attention）、AUGRU 兴趣演化与 Transformer | `CTRTrainer` |
+| **[多任务学习](/zh/models/mtl)** | 硬共享与门控专家 | `SharedBottom`、`MMOE`、`PLE` | 底层硬共享、多门控专家混合与任务专属/共享渐进分层提取（CGC） | `MTLTrainer` |
+| | 转化链路时序依赖 | `ESMM`、`AITM` | 全样本空间 CTCVR 概率乘积消偏、多步转化自适应注意力信息传递 | `MTLTrainer` |
+| **[生成式推荐](/zh/models/generative)** | 判别式大规模序列 | `HSTUModel`、`HLLMModel` | 层次化顺序转导单元（含相对时空偏置）、冻结 LLM 文本向量与因果 Transformer | `SeqTrainer` |
+| | 离散语义 ID 生成 | `RQVAEModel`、`TIGERModel` | 多级残差向量量化（RQ-VAE）构建离散语义码本 + T5 前缀树受限束搜索生成 | `RQVAETrainer` / 自定义脚本 |
 
-多任务实验先看同一张表上能取到哪些标签。只有点击标签时就用单任务排序。如果还有转化标签，可以在同一份验证集上分别比较两个任务的 AUC。生成式模型的选择还取决于现有材料：有交互序列即可训练 HSTU，训练 HLLM 还要准备电影文本向量，训练 TIGER 则需要先为电影建立语义 ID。
+---
 
-## 使用示例
+## 选型演进路线建议
 
-排序和召回的训练调用很像，区别在于怎样准备一批样本。下面展示两个独立的调用片段，各自的特征和 DataLoader 定义见[排序入门](/zh/guide/quick_start)和[召回教程](/zh/tutorials/retrieval)。
+在实际业务落地或算法竞赛中，建议遵循“**先跑通轻量强基线，再按数据增益逐步引入复杂结构**”的迭代路径：
+
+1. **候选召回阶段**：
+   - 先使用 **`DSSM`** 跑通双塔训练、离线物品向量导出与 Faiss / Annoy 索引检索的工程闭环；
+   - 若用户交互具有明显时序性，对比 **`SASRec`** 或 **`GRU4Rec`**；若单个用户同时存在多个跨类目兴趣（如兼看数码与母婴），进一步尝试 **`MIND`**、**`ComiRec`** 或 **`SINE`** 提取多兴趣表征。
+2. **精排 / 点击率预估阶段**：
+   - 纯表格与上下文特征下，以 **`DeepFM`** 建立基线，再对比 **`DCNv2`** 或 **`FiBiNet`** 检验显式高阶交叉收益；
+   - 引入用户历史点击序列后，优先验证推理延迟友好的 **`DIN`**，随后再评估 **`DIEN`**（带序列辅助监督）或 **`BST`**。
+3. **多目标联合预估阶段**：
+   - 同时优化点击率（CTR）与转化率（CVR）等关联指标时，以 **`SharedBottom`** 和 **`MMOE`** 为基准；若观察到某任务提升伴随另一任务退化（跷跷板效应），切换至 **`PLE`** 并配合 `MTLTrainer` 的 `uwl` 自适应任务加权；针对“曝光 → 点击 → 转化”严格漏斗关系，对比 **`ESMM`** 或 **`AITM`**。
+4. **前沿序列与生成式推荐阶段**：
+   - 具备带时间戳的交互序列时可直接训练 **`HSTUModel`**；同时拥有富文本物品标题/简介时可尝试两阶段 **`HLLMModel`**；希望探索端到端生成式检索范式时，先通过 **`RQVAEModel`** 量化物品表征生成语义 ID，再训练 **`TIGERModel`**。
+
+---
+
+## 统一调用范式
+
+尽管底层网络结构各异，Torch-RecHub 所有模型均保持一致的“**声明特征 → 实例化模型 → 绑定专用 Trainer**”三步调用约定：
 
 ```python
-# 排序模型使用示例
+# 1. 排序模型标准调用范式
 from torch_rechub.models.ranking import DeepFM
 from torch_rechub.trainers import CTRTrainer
 
-# 创建模型
-model = DeepFM(deep_features=deep_features, fm_features=fm_features, mlp_params={"dims": [256, 128], "dropout": 0.2})
+rank_model = DeepFM(
+    deep_features=deep_features,
+    fm_features=fm_features,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
+)
+ctr_trainer = CTRTrainer(rank_model, optimizer_params={"lr": 1e-3}, device="cuda:0")
+ctr_trainer.fit(train_dl, val_dl)
 
-# 创建训练器
-trainer = CTRTrainer(model, optimizer_params={"lr": 0.001}, device="cpu")
-
-# 训练模型
-trainer.fit(train_dataloader, val_dataloader)
-
-# 召回模型使用示例
+# 2. 双塔召回模型标准调用范式
 from torch_rechub.models.matching import DSSM
 from torch_rechub.trainers import MatchTrainer
 
-# 创建模型
-model = DSSM(user_features=user_features, item_features=item_features, temperature=1.0,
-             user_params={"dims": [256, 128, 64]}, item_params={"dims": [256, 128, 64]})
-
-# 创建训练器
-trainer = MatchTrainer(model, mode=0, device="cpu")
-
-# 训练模型
-trainer.fit(train_dataloader)
+match_model = DSSM(
+    user_features=user_features,
+    item_features=item_features,
+    user_params={"dims": [256, 128, 64]},
+    item_params={"dims": [256, 128, 64]},
+)
+match_trainer = MatchTrainer(match_model, mode=0, device="cuda:0")
+match_trainer.fit(train_dl)
 ```
 
-## 模型论文
+---
 
-* **排序**　[DeepFM](https://arxiv.org/abs/1703.04247)、[Wide&Deep](https://arxiv.org/abs/1606.07792)、[DCN](https://arxiv.org/abs/1708.05123)、[DCNv2](https://arxiv.org/abs/2008.13535)、[DIN](https://arxiv.org/abs/1706.06978)、[DIEN](https://arxiv.org/abs/1809.03672)、[BST](https://arxiv.org/abs/1905.06874)、[AFM](https://arxiv.org/abs/1708.04617)、[AutoInt](https://arxiv.org/abs/1810.11921)、[FiBiNET](https://doi.org/10.1145/3298689.3347043)、[FAT-DeepFFM](https://arxiv.org/abs/1905.06336)、[EDCN](https://dlp-kdd.github.io/assets/pdf/DLP-KDD_2021_paper_12.pdf)。
-* **召回**　[DSSM](https://posenhuang.github.io/papers/cikm2013_DSSM_fullversion.pdf)、[YouTubeDNN](https://dl.acm.org/doi/10.1145/2959100.2959190)、[YouTubeSBC](https://doi.org/10.1145/3298689.3346996)、[MIND](https://arxiv.org/abs/1904.08030)、[SINE](https://arxiv.org/abs/2102.09267)、[GRU4Rec](https://arxiv.org/abs/1511.06939)、[SASRec](https://arxiv.org/abs/1808.09781)、[NARM](https://arxiv.org/abs/1711.04725)、[STAMP](https://doi.org/10.1145/3219819.3219950)、[ComiRec](https://arxiv.org/abs/2005.09347)。
-* **多任务学习**　[ESMM](https://arxiv.org/abs/1804.07931)、[MMoE](https://dl.acm.org/doi/10.1145/3219819.3220007)、[PLE](https://dl.acm.org/doi/10.1145/3383313.3412236)、[AITM](https://arxiv.org/abs/2105.08489)。
-* **序列与生成式推荐**　[HSTU](https://arxiv.org/abs/2402.17152)、[HLLM](https://arxiv.org/abs/2409.12740)、[TIGER](https://arxiv.org/abs/2305.05065)。
+## 原论文索引
 
-DeepFFM 与 FAT-DeepFFM 共用一篇论文，前者为文中的基础模型。
+- **候选召回**：[DSSM (CIKM'13)](https://posenhuang.github.io/papers/cikm2013_DSSM_fullversion.pdf) · [YouTubeDNN (RecSys'16)](https://dl.acm.org/doi/10.1145/2959100.2959190) · [YouTubeSBC (RecSys'19)](https://doi.org/10.1145/3298689.3346996) · [MIND (CIKM'19)](https://arxiv.org/abs/1904.08030) · [ComiRec (KDD'20)](https://arxiv.org/abs/2005.09347) · [SINE (WSDM'21)](https://arxiv.org/abs/2102.09267) · [GRU4Rec (ICLR'16)](https://arxiv.org/abs/1511.06939) · [NARM (CIKM'17)](https://arxiv.org/abs/1711.04725) · [STAMP (KDD'18)](https://doi.org/10.1145/3219819.3219950) · [SASRec (ICDM'18)](https://arxiv.org/abs/1808.09781)
+- **点击率与精排**：[Wide&Deep (DLRS'16)](https://arxiv.org/abs/1606.07792) · [DeepFM (IJCAI'17)](https://arxiv.org/abs/1703.04247) · [AFM (IJCAI'17)](https://arxiv.org/abs/1708.04617) · [DCN (ADKDD'17)](https://arxiv.org/abs/1708.05123) · [DCNv2 (WWW'21)](https://arxiv.org/abs/2008.13535) · [EDCN (CIKM'21)](https://dlp-kdd.github.io/assets/pdf/DLP-KDD_2021_paper_12.pdf) · [FiBiNET (RecSys'19)](https://doi.org/10.1145/3298689.3347043) · [FAT-DeepFFM (arXiv'19)](https://arxiv.org/abs/1905.06336) · [AutoInt (CIKM'19)](https://arxiv.org/abs/1810.11921) · [DIN (KDD'18)](https://arxiv.org/abs/1706.06978) · [DIEN (AAAI'19)](https://arxiv.org/abs/1809.03672) · [BST (DLP-KDD'19)](https://arxiv.org/abs/1905.06874)
+- **多任务学习**：[ESMM (SIGIR'18)](https://arxiv.org/abs/1804.07931) · [MMoE (KDD'18)](https://dl.acm.org/doi/10.1145/3219819.3220007) · [PLE (RecSys'20)](https://dl.acm.org/doi/10.1145/3383313.3412236) · [AITM (KDD'21)](https://arxiv.org/abs/2105.08489)
+- **生成式推荐**：[TIGER (NeurIPS'23)](https://arxiv.org/abs/2305.05065) · [HSTU (ICML'24)](https://arxiv.org/abs/2402.17152) · [HLLM (arXiv'24)](https://arxiv.org/abs/2409.12740)
 
-## 贡献新模型
-
-如果您想贡献新的模型，请参考 [贡献指南](/zh/community/contributing)，遵循项目的编码规范和文档要求。
+如需为项目贡献新模型，请遵循[贡献指南](/zh/community/contributing)中的接口约定与单元测试规范。

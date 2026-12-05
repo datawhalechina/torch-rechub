@@ -1,27 +1,61 @@
 ---
-title: 项目介绍
-description: Torch-RecHub 项目架构、特性和设计原理概览
+title: 项目概览
+description: Torch-RecHub 的设计定位、分层架构与推荐任务选型导览
 ---
 
-# 项目介绍
-
-Torch-RecHub 用 PyTorch 实现了召回、排序、多任务和生成式推荐模型。第一次用，可以拿仓库自带的广告点击样本训练 DeepFM，看看一条曝光记录怎样变成一个点击概率。[快速开始](/zh/guide/quick_start)
+# 项目概览
 
 ![Torch-RecHub 横幅](/img/banner.png "Torch-RecHub 横幅")
 
-## 框架架构
+**Torch-RecHub** 是基于 PyTorch 构建的轻量级、模块化推荐系统框架，在统一的接口约定下实现了 30 余种经典与前沿推荐模型，涵盖**候选召回（Matching）、点击率预估与精排（Ranking）、多任务学习（MTL）以及序列与生成式推荐（Generative Recommendation）**四大核心方向。
+
+框架在设计上兼顾**源码可读性**与**工程闭环能力**，主要面向三类使用场景：
+
+- **算法学习与论文精读**：每个模型均基于标准 `torch.nn.Module` 编写，避免过度黑盒封装，方便对照原论文逐层走读特征交叉、注意力机制与双塔训练逻辑。
+- **算法竞赛与实验对比**：提供统一的数据划分、评估指标（AUC、GAUC、LogLoss、Recall@K、NDCG@K 等）与全量数据集基准套件，便于在相同实验设定下快速建立并横向对比多种基线。
+- **中小团队研发与落地**：支持单机多卡训练、大规模 Parquet 分片流式读取、实验指标追踪（W&B / SwanLab / TensorBoardX），并内置双塔向量检索（Faiss / Annoy / Milvus）以及 ONNX 导出与 INT8/FP16 量化工具。
+
+---
+
+## 框架分层架构
 
 ![Torch-RecHub 框架架构图](/img/project_framework_zh.png)
 
-用自己的数据训练时，有三处代码最值得看。特征定义告诉模型读哪些列，例如 `item_id` 用来查嵌入表，`price` 直接作为数值输入。模型的 `forward` 决定怎样组合这些输入。训练器负责按批训练、计算验证指标和保存权重。想改某个模型，可以从它的 `forward` 读起。[特征定义](/zh/core/features) · [训练与评估](/zh/core/evaluation)
+Torch-RecHub 以 **`{feature_name: Tensor}` 字典输入** 作为贯穿数据处理、模型前向计算与导出部署的统一契约，自底向上分为四层：
 
-## 按任务选择模型
+1. **数据流水线（Data Pipeline）**
+   将编码后的特征列与监督标签封装为标准 PyTorch `DataLoader`。针对常规规模数据提供 `DataGenerator`、`MatchDataGenerator` 与 `SequenceDataGenerator`；针对无法一次性装入内存的海量日志，提供基于 PyArrow 按批流式扫描的 `ParquetIterableDataset`（详见[数据流水线](/zh/core/data)）。
+2. **特征声明与表征层（Features & Embedding）**
+   通过 `DenseFeature`（连续数值/稠密向量）、`SparseFeature`（离散类别 ID）和 `SequenceFeature`（定长 Padding 行为序列或多值特征）声明输入字段的元信息，支持通过 `shared_with` 实现跨字段共享同一张 Embedding 表（如历史行为序列与候选物品共用物品表）。底层的 `EmbeddingLayer` 自动根据特征声明完成查表、Padding 掩码（Mask）过滤、序列池化与张量拼接（详见[特征定义](/zh/core/features)）。
+3. **公共算子与模型层（Layers & Models）**
+   在 `torch_rechub.basic.layers` 中沉淀了 `FM`、`CrossNetwork`、`CIN`、`SENET`、`BiLinearInteraction`、`ActivationUnit`（Target Attention）、`AUGRU`、`HSTULayer` 等核心推荐算子，并在此之上组合出各领域的完整模型，二次开发或魔改结构只需关注对应模型的 `forward` 逻辑。
+4. **训练器与部署组件（Trainers & Serving）**
+   按学习范式解耦出专用训练器，统一接管混合损失计算、Embedding/Dense 独立正则化、验证集早停（Early Stopping）与最优权重持久化（详见[训练与评估](/zh/core/evaluation)）。训练完成后，排序与多任务模型可直接导出为 ONNX 接入推理服务，召回双塔模型支持分拆导出用户塔与物品塔并构建近似最近邻（ANN）向量索引（详见[生产部署导览](/zh/serving/intro)）。
 
-| 手上的问题 | 从哪里开始 |
-| --- | --- |
-| 商品库里有很多商品，先为每个用户挑出一批候选 | [用 DSSM 做召回](/zh/tutorials/retrieval) |
-| 已经有了候选，希望用户最可能点击的排在前面 | [用 DeepFM 做排序](/zh/tutorials/ctr) |
-| 同一次曝光既有点击标签，也有购买标签 | [多任务学习](/zh/tutorials/pipeline) |
-| 有按时间排列的交互记录，希望预测下一件物品 | [序列与生成式模型](/zh/models/generative) |
+---
 
-例子可以在 CPU 上运行。使用 NVIDIA GPU、AMD GPU 或华为昇腾 NPU 时，先按设备安装对应的 PyTorch。模型训练好后，排序模型可以导出为 ONNX 做预测，双塔模型还可以分别导出用户和物品向量做检索。[安装指南](/zh/guide/install) · [部署示例](/zh/serving/demo)
+## 按推荐任务选型
+
+你可以根据业务链路所处阶段与手头的数据形态，直接切入对应的模型模块与实战教程：
+
+| 任务方向 | 核心问题与输入形态 | 代表模型 | 配套训练器 | 推荐阅读入口 |
+| :--- | :--- | :--- | :--- | :--- |
+| **候选召回** | 从海量物品库中为每个用户快速筛选百/千级候选集；输入为用户画像、历史交互序列与全量物品表 | `DSSM`、`YouTubeDNN`、`MIND`、`ComiRec`、`SASRec`、`SINE` | `MatchTrainer`（支持 Point / Pair / List-wise 及批内负采样） | [召回模型库](/zh/models/matching) · [召回实战教程](/zh/tutorials/retrieval) |
+| **排序 / CTR 预估** | 对曝光候选精准预估点击率或转化分数并重排；输入为用户、候选物品、上下文及行为序列特征 | `WideDeep`、`DeepFM`、`DCNv2`、`FiBiNet`、`AutoInt`、`DIN`、`DIEN`、`BST` | `CTRTrainer` | [排序模型库](/zh/models/ranking) · [排序实战教程](/zh/tutorials/ctr) |
+| **多任务学习** | 在单次前向推理中联合预估点击、加购、购买或时长等多个关联目标，缓解样本选择偏差与任务冲突 | `SharedBottom`、`ESMM`、`MMoE`、`PLE`、`AITM` | `MTLTrainer`（可选 UWL 任务损失加权） | [多任务模型库](/zh/models/mtl) · [多任务实战教程](/zh/tutorials/pipeline) |
+| **序列与生成式推荐** | 基于时序交互序列直接自回归预测下一物品，或通过残差量化语义 ID（Semantic ID）生成推荐结果 | `HSTU`、`HLLM`、`RQ-VAE`、`TIGER` | `SeqTrainer` / `RQVAETrainer` | [生成式模型库](/zh/models/generative) |
+
+---
+
+## 硬件与运行环境支持
+
+仓库内置了开箱即用的小规模采样数据集（Criteo、MovieLens-1M、Ali-CCP、Amazon Electronics 等），默认在 **CPU** 上即可数秒内跑通完整训练与评估闭环。在生产或大规模基准实验中，框架同时支持：
+
+- **NVIDIA GPU**（CUDA）与 **AMD GPU**（ROCm）加速训练；
+- **华为昇腾 NPU**（CANN + `torch-npu`）训练适配。
+
+## 下一步
+
+1. 前往 **[安装指南](/zh/guide/install)** 配置 Python 环境、安装各硬件后端对应的 PyTorch 及按需可选依赖（如 `onnx`、`faiss`、`generative`）。
+2. 跟随 **[快速上手](/zh/guide/quick_start)** 在本地用数行命令跑通第一个 DeepFM 排序模型与 DSSM 双塔召回模型。
+3. 浏览 **[模型库导览](/zh/models/intro)** 或 **[Benchmark 基准评测](/zh/tools/benchmark)** 查看各模型在公开数据集上的复现指标与超参配置。
