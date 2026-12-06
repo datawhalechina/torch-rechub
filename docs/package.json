@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "blume dev",
     "build": "blume build",
+    "postbuild": "node scripts/legacy-html.mjs",
     "preview": "blume preview",
     "validate": "blume validate --strict",
     "predev": "node scripts/include-excerpts.mjs",
