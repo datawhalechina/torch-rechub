@@ -1,0 +1,44 @@
+{
+  "entries": [
+    {
+      "displayName": "torch-rechub",
+      "identifier": "urn:air:datawhalechina.github.io:skill:torch-rechub",
+      "representativeQueries": [
+        "load the torch-rechub agent skill",
+        "how do I use torch-rechub"
+      ],
+      "type": "application/agent-skills+md",
+      "url": "https://datawhalechina.github.io/torch-rechub/.well-known/agent-skills/torch-rechub/SKILL.md",
+      "description": "Read the torch-rechub docs instead of answering from memory. A lightweight PyTorch framework for recommendation systems with ranking, matching, multi-task, and serving workflows. Use when a task involves torch-rechub: how it works, how to set it up or configure it, or its API."
+    },
+    {
+      "displayName": "torch-rechub docs API",
+      "identifier": "urn:air:datawhalechina.github.io:api:docs",
+      "representativeQueries": [
+        "fetch a page of the torch-rechub docs as JSON",
+        "list the pages in the torch-rechub docs",
+        "get the navigation tree of the torch-rechub docs"
+      ],
+      "type": "application/vnd.oai.openapi+json",
+      "url": "https://datawhalechina.github.io/torch-rechub/openapi.json",
+      "description": "REST API over the torch-rechub documentation: the page index, each page as JSON or Markdown, and the navigation tree, described by this OpenAPI document."
+    },
+    {
+      "displayName": "torch-rechub llms.txt",
+      "identifier": "urn:air:datawhalechina.github.io:docs:llms-txt",
+      "representativeQueries": [
+        "what is torch-rechub",
+        "overview of the torch-rechub documentation"
+      ],
+      "type": "text/plain",
+      "url": "https://datawhalechina.github.io/torch-rechub/llms.txt",
+      "description": "llms.txt index of the torch-rechub documentation: every page with a one-line summary, plus the agent-facing resources on this site."
+    }
+  ],
+  "host": {
+    "displayName": "torch-rechub",
+    "documentationUrl": "https://datawhalechina.github.io/torch-rechub",
+    "identifier": "did:web:datawhalechina.github.io"
+  },
+  "specVersion": "1.0"
+}

@@ -1,0 +1,27 @@
+{
+  "artifacts": {
+    "markdown": {
+      "pattern": "https://datawhalechina.github.io/torch-rechub/{route}.md"
+    },
+    "api": {
+      "openapi": "https://datawhalechina.github.io/torch-rechub/openapi.json",
+      "pages": "https://datawhalechina.github.io/torch-rechub/api/docs/pages.json"
+    },
+    "llmsFullTxt": "https://datawhalechina.github.io/torch-rechub/llms-full.txt",
+    "llmsTxt": "https://datawhalechina.github.io/torch-rechub/llms.txt",
+    "aiCatalog": "https://datawhalechina.github.io/torch-rechub/.well-known/ai-catalog.json",
+    "apiCatalog": "https://datawhalechina.github.io/torch-rechub/.well-known/api-catalog",
+    "agentSkills": "https://datawhalechina.github.io/torch-rechub/.well-known/agent-skills/index.json",
+    "sitemap": "https://datawhalechina.github.io/torch-rechub/sitemap.xml"
+  },
+  "description": "A lightweight PyTorch framework for recommendation systems with ranking, matching, multi-task, and serving workflows.",
+  "generator": "blume@2.2.7",
+  "name": "torch-rechub",
+  "site": "https://datawhalechina.github.io",
+  "contentUsage": {
+    "search": true,
+    "ai-input": true,
+    "ai-train": true
+  },
+  "repository": "https://github.com/datawhalechina/torch-rechub"
+}

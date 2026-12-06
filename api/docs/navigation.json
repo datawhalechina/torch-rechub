@@ -1,0 +1,448 @@
+{
+  "actions": [],
+  "cta": null,
+  "featured": [],
+  "root": "/",
+  "selectors": [],
+  "sidebar": [
+    {
+      "children": [
+        {
+          "kind": "page",
+          "label": "Main API",
+          "pageId": "filesystem:api/api.md",
+          "route": "/api/api"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "API",
+      "path": "/api"
+    },
+    {
+      "children": [
+        {
+          "description": "Pointwise, pairwise, and listwise training, equivalence of vector search metrics, and softmax temperature scaling",
+          "kind": "page",
+          "label": "Matching Models Guide",
+          "pageId": "filesystem:blog/match.mdx",
+          "route": "/blog/match"
+        },
+        {
+          "description": "CTR and ranking metrics (AUC, GAUC, and LogLoss), calibration after negative sampling, feature preprocessing, and one-epoch overfitting",
+          "kind": "page",
+          "label": "Ranking Models Guide",
+          "pageId": "filesystem:blog/rank.mdx",
+          "route": "/blog/rank"
+        },
+        {
+          "description": "Extracting text representations, aligning vocabulary IDs with embedding rows, and reproducing the two-stage HLLM implementation in Torch-RecHub",
+          "kind": "page",
+          "label": "HLLM Reproduction",
+          "pageId": "filesystem:blog/hllm_reproduction.mdx",
+          "route": "/blog/hllm_reproduction"
+        },
+        {
+          "description": "How Torch-RecHub implements Meta's HSTU operators and relative time and position bias, with a reproducible training workflow",
+          "kind": "page",
+          "label": "HSTU Reproduction",
+          "pageId": "filesystem:blog/hstu_reproduction.mdx",
+          "route": "/blog/hstu_reproduction"
+        },
+        {
+          "description": "Generating discrete semantic IDs with RQ-VAE residual vector quantization and decoding them with trie-constrained T5 beam search",
+          "kind": "page",
+          "label": "TIGER Reproduction",
+          "pageId": "filesystem:blog/tiger_reproduction.mdx",
+          "route": "/blog/tiger_reproduction"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Blog",
+      "path": "/blog"
+    },
+    {
+      "children": [
+        {
+          "description": "Troubleshoot Torch-RecHub installation, working directories, sample metrics, and shared feature embeddings",
+          "kind": "page",
+          "label": "FAQ",
+          "pageId": "filesystem:community/faq.md",
+          "route": "/community/faq"
+        },
+        {
+          "description": "Report issues, set up a Torch-RecHub development environment, run tests, format code, and contribute recommendation models",
+          "kind": "page",
+          "label": "Contributing",
+          "pageId": "filesystem:community/contributing.md",
+          "route": "/community/contributing"
+        },
+        {
+          "description": "Torch-RecHub version update history",
+          "kind": "page",
+          "label": "Changelog",
+          "pageId": "filesystem:community/changelog.md",
+          "route": "/community/changelog"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Community",
+      "path": "/community"
+    },
+    {
+      "children": [
+        {
+          "description": "How tensors move through Torch-RecHub, from feature declarations and batching to embeddings, training, evaluation, and export",
+          "kind": "page",
+          "label": "Overview",
+          "pageId": "filesystem:core/intro.md",
+          "route": "/core/intro"
+        },
+        {
+          "description": "Declaring dense, sparse, and sequence features in Torch-RecHub, initializing embeddings, and sharing weights across fields",
+          "kind": "page",
+          "label": "Feature Columns",
+          "pageId": "filesystem:core/features.mdx",
+          "route": "/core/features"
+        },
+        {
+          "description": "In-memory datasets, task-specific data generators, and streaming large Parquet datasets with Torch-RecHub",
+          "kind": "page",
+          "label": "Data Pipeline",
+          "pageId": "filesystem:core/data.mdx",
+          "route": "/core/data"
+        },
+        {
+          "description": "The four Torch-RecHub trainers (CTR, Match, MTL, and Seq), adaptive multi-task optimization, losses, and recommendation metrics",
+          "kind": "page",
+          "label": "Training and Evaluation",
+          "pageId": "filesystem:core/evaluation.mdx",
+          "route": "/core/evaluation"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Core",
+      "path": "/core"
+    },
+    {
+      "children": [
+        {
+          "description": "End-to-end recommendation tutorials and seven in-depth model walkthroughs for Torch-RecHub",
+          "kind": "page",
+          "label": "Tutorial overview",
+          "pageId": "filesystem:tutorials/intro.mdx",
+          "route": "/tutorials/intro"
+        },
+        {
+          "description": "Train rankers with tabular feature interactions and user behavior sequences on Criteo and Amazon Electronics samples",
+          "kind": "page",
+          "label": "CTR prediction and ranking",
+          "pageId": "filesystem:tutorials/ctr.mdx",
+          "route": "/tutorials/ctr"
+        },
+        {
+          "description": "Build retrieval examples on MovieLens-1M, train with explicit or in-batch negatives, search the item catalog, and evaluate Top-K results",
+          "kind": "page",
+          "label": "Two-tower retrieval",
+          "pageId": "filesystem:tutorials/retrieval.mdx",
+          "route": "/tutorials/retrieval"
+        },
+        {
+          "description": "Compare MMoE, PLE, and ESMM for joint click and purchase prediction on an Ali-CCP shopping sample",
+          "kind": "page",
+          "label": "Multi-task learning",
+          "pageId": "filesystem:tutorials/pipeline.md",
+          "route": "/tutorials/pipeline"
+        },
+        {
+          "children": [
+            {
+              "children": [
+                {
+                  "description": "Use the Amazon Electronics sample to configure DIN's local activation unit, align target and history features, and train the model",
+                  "kind": "page",
+                  "label": "DIN: Target attention for ranking",
+                  "pageId": "filesystem:tutorials/models/ranking/din.mdx",
+                  "route": "/tutorials/models/ranking/din"
+                },
+                {
+                  "description": "Build per-step negative histories on Amazon Electronics and train DIEN with its auxiliary loss and AUGRU",
+                  "kind": "page",
+                  "label": "DIEN: Interest evolution for ranking",
+                  "pageId": "filesystem:tutorials/models/ranking/dien.mdx",
+                  "route": "/tutorials/models/ranking/dien"
+                },
+                {
+                  "description": "Build behavior sequences on Amazon Electronics, configure positional encodings and attention heads, and train BST",
+                  "kind": "page",
+                  "label": "BST: Transformer ranking",
+                  "pageId": "filesystem:tutorials/models/ranking/bst.mdx",
+                  "route": "/tutorials/models/ranking/bst"
+                }
+              ],
+              "display": "flat",
+              "kind": "group",
+              "label": "Ranking",
+              "path": "/tutorials/models/ranking"
+            },
+            {
+              "children": [
+                {
+                  "description": "Build listwise candidate sets on MovieLens-1M, train YouTubeDNN, and evaluate retrieval with vector search",
+                  "kind": "page",
+                  "label": "YouTubeDNN retrieval",
+                  "pageId": "filesystem:tutorials/models/matching/youtube_dnn.mdx",
+                  "route": "/tutorials/models/matching/youtube_dnn"
+                },
+                {
+                  "description": "Train MIND with capsule dynamic routing on MovieLens-1M, retrieve candidates for multiple interests, and evaluate the merged results",
+                  "kind": "page",
+                  "label": "MIND: Multi-interest retrieval",
+                  "pageId": "filesystem:tutorials/models/matching/mind.mdx",
+                  "route": "/tutorials/models/matching/mind"
+                }
+              ],
+              "display": "flat",
+              "kind": "group",
+              "label": "Matching",
+              "path": "/tutorials/models/matching"
+            },
+            {
+              "children": [
+                {
+                  "description": "Configure MMoE experts, gates, and adaptive task weighting for multi-task learning on Census-Income",
+                  "kind": "page",
+                  "label": "MMoE: Multi-gate mixture of experts",
+                  "pageId": "filesystem:tutorials/models/multi_task/mmoe.md",
+                  "route": "/tutorials/models/multi_task/mmoe"
+                },
+                {
+                  "description": "Configure task-specific and shared experts in PLE's CGC layers and train a multi-layer model on Census-Income",
+                  "kind": "page",
+                  "label": "PLE: Progressive layered extraction",
+                  "pageId": "filesystem:tutorials/models/multi_task/ple.md",
+                  "route": "/tutorials/models/multi_task/ple"
+                }
+              ],
+              "display": "flat",
+              "kind": "group",
+              "label": "Multi-task",
+              "path": "/tutorials/models/multi_task"
+            }
+          ],
+          "collapsed": false,
+          "display": "group",
+          "kind": "group",
+          "label": "Model walkthroughs",
+          "path": "/tutorials/models"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "End-to-end tutorials",
+      "path": "/tutorials"
+    },
+    {
+      "children": [
+        {
+          "description": "Torch-RecHub's design, layered architecture, and choice of models for recommendation tasks",
+          "kind": "page",
+          "label": "Overview",
+          "pageId": "filesystem:guide/intro.md",
+          "route": "/guide/intro"
+        },
+        {
+          "description": "Requirements, installation from PyPI or source, optional components, and PyTorch builds for different hardware",
+          "kind": "page",
+          "label": "Installation",
+          "pageId": "filesystem:guide/install.mdx",
+          "route": "/guide/install"
+        },
+        {
+          "description": "Train DeepFM for click prediction and extract two-tower DSSM embeddings using the repository's sample datasets",
+          "kind": "page",
+          "label": "Quick Start",
+          "pageId": "filesystem:guide/quick_start.mdx",
+          "route": "/guide/quick_start"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Getting Started",
+      "path": "/guide"
+    },
+    {
+      "children": [
+        {
+          "description": "A guide to more than 30 Torch-RecHub recommendation models, how to choose among them, and how to train them with a common interface",
+          "kind": "page",
+          "label": "Overview",
+          "pageId": "filesystem:models/intro.md",
+          "route": "/models/intro"
+        },
+        {
+          "description": "Architectures, constructor parameters, and input requirements for CTR prediction and ranking models in Torch-RecHub",
+          "kind": "page",
+          "label": "Ranking Models",
+          "pageId": "filesystem:models/ranking.mdx",
+          "route": "/models/ranking"
+        },
+        {
+          "description": "Architectures, parameters, and retrieval workflows for two-tower, multi-interest, and sequential session models in Torch-RecHub",
+          "kind": "page",
+          "label": "Matching Models",
+          "pageId": "filesystem:models/matching.mdx",
+          "route": "/models/matching"
+        },
+        {
+          "description": "Architectures and practical use of SharedBottom, ESMM, MMoE, PLE, and AITM in Torch-RecHub",
+          "kind": "page",
+          "label": "Multi-Task Models",
+          "pageId": "filesystem:models/mtl.mdx",
+          "route": "/models/mtl"
+        },
+        {
+          "description": "Architectures and usage of HSTU, HLLM, RQ-VAE, and TIGER for large-scale sequential and generative recommendation in Torch-RecHub",
+          "kind": "page",
+          "label": "Generative Models",
+          "pageId": "filesystem:models/generative.mdx",
+          "route": "/models/generative"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Models",
+      "path": "/models"
+    },
+    {
+      "children": [
+        {
+          "description": "An overview of offline indexing, online two-tower ANN retrieval, and ONNX ranking in Torch-RecHub",
+          "kind": "page",
+          "label": "Overview",
+          "pageId": "filesystem:serving/intro.md",
+          "route": "/serving/intro"
+        },
+        {
+          "description": "Export dictionary-input models and individual towers to ONNX, then benchmark INT8 and FP16 inference",
+          "kind": "page",
+          "label": "ONNX and Quantization",
+          "pageId": "filesystem:serving/onnx.mdx",
+          "route": "/serving/onnx"
+        },
+        {
+          "description": "Compare Faiss, Annoy, and Milvus, choose a distance metric, and evaluate retrieval using the shared ANN index interface",
+          "kind": "page",
+          "label": "Vector Indexing",
+          "pageId": "filesystem:serving/vector_index.mdx",
+          "route": "/serving/vector_index"
+        },
+        {
+          "description": "Standalone examples for comparing DeepFM predictions in PyTorch and ONNX Runtime and mapping DSSM retrieval results back to item IDs",
+          "kind": "page",
+          "label": "Verify inference and retrieval end to end",
+          "pageId": "filesystem:serving/demo.mdx",
+          "route": "/serving/demo"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Serving",
+      "path": "/serving"
+    },
+    {
+      "children": [
+        {
+          "description": "An overview of computation graphs, experiment tracking, early stopping, and reproducible benchmarks in Torch-RecHub",
+          "kind": "page",
+          "label": "Overview",
+          "pageId": "filesystem:tools/intro.md",
+          "route": "/tools/intro"
+        },
+        {
+          "description": "Trace the forward graph with torchview and Graphviz to inspect layer connections and tensor shapes in Jupyter or export them to a file",
+          "kind": "page",
+          "label": "Model diagrams",
+          "pageId": "filesystem:tools/visualization.mdx",
+          "route": "/tools/visualization"
+        },
+        {
+          "description": "Record training metrics in TensorBoard, Weights & Biases, SwanLab, or an internal monitoring platform using the BaseLogger interface",
+          "kind": "page",
+          "label": "Experiment Tracking",
+          "pageId": "filesystem:tools/tracking.mdx",
+          "route": "/tools/tracking"
+        },
+        {
+          "description": "How EarlyStopper tracks a validation metric, when trainers save the best weights, and how to use it in a custom loop",
+          "kind": "page",
+          "label": "Callbacks",
+          "pageId": "filesystem:tools/callbacks.mdx",
+          "route": "/tools/callbacks"
+        },
+        {
+          "description": "Evaluation protocols, results, and reproduction commands for Torch-RecHub on five full public datasets",
+          "kind": "page",
+          "label": "Benchmark",
+          "pageId": "filesystem:tools/benchmark.mdx",
+          "route": "/tools/benchmark"
+        }
+      ],
+      "display": "flat",
+      "kind": "group",
+      "label": "Tools",
+      "path": "/tools"
+    }
+  ],
+  "tabs": [
+    {
+      "href": "/guide/intro",
+      "label": "Getting Started",
+      "path": "/guide"
+    },
+    {
+      "href": "/core/intro",
+      "label": "Core",
+      "path": "/core"
+    },
+    {
+      "href": "/models/intro",
+      "label": "Models",
+      "path": "/models"
+    },
+    {
+      "href": "/tools/intro",
+      "label": "Tools",
+      "path": "/tools"
+    },
+    {
+      "href": "/serving/intro",
+      "label": "Serving",
+      "path": "/serving"
+    },
+    {
+      "href": "/tutorials/intro",
+      "label": "Tutorials",
+      "path": "/tutorials"
+    },
+    {
+      "href": "/api/api",
+      "label": "API",
+      "path": "/api"
+    },
+    {
+      "href": "/community/faq",
+      "label": "Community",
+      "path": "/community"
+    },
+    {
+      "href": "/blog/match",
+      "label": "Blog",
+      "path": "/blog"
+    }
+  ],
+  "brandHref": "/"
+}

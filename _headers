@@ -1,0 +1,26 @@
+/torch-rechub/*.md
+  Content-Type: text/markdown; charset=utf-8
+/torch-rechub/*.mdx
+  Content-Type: text/markdown; charset=utf-8
+/torch-rechub/*.txt
+  Content-Type: text/plain; charset=utf-8
+/torch-rechub/*
+  X-Powered-By: Blume
+/torch-rechub/
+  Link: </torch-rechub/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\"", </torch-rechub/.well-known/ai-catalog.json>; rel="ai-catalog"; type="application/ai-catalog+json", </torch-rechub/openapi.json>; rel="service-desc"; type="application/json", </torch-rechub/agent-readability.json>; rel="describedby"; type="application/json", </torch-rechub/llms.txt>; rel="describedby"; type="text/plain", </torch-rechub/index.md>; rel="alternate"; type="text/markdown"
+/torch-rechub/.well-known/api-catalog
+  Content-Type: application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"
+/torch-rechub/.well-known/ai-catalog.json
+  Access-Control-Allow-Origin: *
+/torch-rechub/.well-known/ard.json
+  Access-Control-Allow-Origin: *
+/torch-rechub/.well-known/api-catalog
+  Access-Control-Allow-Origin: *
+/torch-rechub/.well-known/agent-skills/*.md
+  Content-Type: text/markdown; charset=utf-8
+/torch-rechub/.well-known/agent-skills/*.tar.gz
+  Content-Type: application/gzip
+/torch-rechub/blume-assets/*.svg
+  Content-Security-Policy: sandbox
+/torch-rechub/blume-assets/*.svg
+  X-Content-Type-Options: nosniff

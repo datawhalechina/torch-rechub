@@ -1,0 +1,19 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://datawhalechina.github.io/torch-rechub/api/docs",
+      "service-desc": [
+        {
+          "href": "https://datawhalechina.github.io/torch-rechub/openapi.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://datawhalechina.github.io/torch-rechub",
+          "type": "text/html"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "code": "PAGE_NOT_FOUND",
+  "detail": "We couldn't find the page you're looking for.",
+  "resolution": "Where to look next: https://datawhalechina.github.io/torch-rechub, https://datawhalechina.github.io/torch-rechub/guide/intro, https://datawhalechina.github.io/torch-rechub/core/intro, https://datawhalechina.github.io/torch-rechub/models/intro, https://datawhalechina.github.io/torch-rechub/tools/intro, https://datawhalechina.github.io/torch-rechub/serving/intro, https://datawhalechina.github.io/torch-rechub/tutorials/intro, https://datawhalechina.github.io/torch-rechub/api/api, https://datawhalechina.github.io/torch-rechub/community/faq, https://datawhalechina.github.io/torch-rechub/blog/match, https://datawhalechina.github.io/torch-rechub/sitemap.xml, https://datawhalechina.github.io/torch-rechub/llms.txt, https://datawhalechina.github.io/torch-rechub/openapi.json",
+  "status": 404,
+  "title": "Page not found",
+  "type": "about:blank",
+  "links": [
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub",
+      "label": "Back to home"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/guide/intro",
+      "label": "Getting Started"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/core/intro",
+      "label": "Core"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/models/intro",
+      "label": "Models"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/tools/intro",
+      "label": "Tools"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/serving/intro",
+      "label": "Serving"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/tutorials/intro",
+      "label": "Tutorials"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/api/api",
+      "label": "API"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/community/faq",
+      "label": "Community"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/blog/match",
+      "label": "Blog"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/sitemap.xml",
+      "label": "Sitemap"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/llms.txt",
+      "label": "Docs index for AI agents (llms.txt)"
+    },
+    {
+      "href": "https://datawhalechina.github.io/torch-rechub/openapi.json",
+      "label": "JSON API description (openapi.json)"
+    }
+  ]
+}

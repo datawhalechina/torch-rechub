@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "description": "Read the torch-rechub docs instead of answering from memory. A lightweight PyTorch framework for recommendation systems with ranking, matching, multi-task, and serving workflows. Use when a task involves torch-rechub: how it works, how to set it up or configure it, or its API.",
+      "digest": "sha256:55c3daa6e45dc4c74b02c9020f007c9687be9cdf3b5c106f3f78c3b9a3a49f07",
+      "name": "torch-rechub",
+      "type": "skill-md",
+      "url": "/torch-rechub/.well-known/agent-skills/torch-rechub/SKILL.md"
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+# torch-rechub
+
+> A lightweight PyTorch framework for recommendation systems with ranking, matching, multi-task, and serving workflows.
+
+Install the PyPI package with `python -m pip install torch-rechub` and import it as `torch_rechub`. To run the bundled examples and sample datasets, follow the source installation instructions.
+
+For Torch-RecHub questions, start with the [installation guide](./guide/install.md), [model selection guide](./models/intro.md), [Python API reference](./api/api.md), or [hands-on tutorials](./tutorials/intro.md).
+
+中文文档：[安装与设备配置](./zh/guide/install.md)、[模型选型](./zh/models/intro.md)、[Python API 参考](./zh/api/api.md)、[实战教程](./zh/tutorials/intro.md)。
+
+## API
+
+- [torch-rechub API Reference](https://datawhalechina.github.io/torch-rechub/api/api)
+
+## Blog
+
+- [Training Retrieval Models and Choosing a Search Metric](https://datawhalechina.github.io/torch-rechub/blog/match): Pointwise, pairwise, and listwise training, equivalence of vector search metrics, and softmax temperature scaling
+- [Training, Evaluating, and Tuning Ranking Models](https://datawhalechina.github.io/torch-rechub/blog/rank): CTR and ranking metrics (AUC, GAUC, and LogLoss), calibration after negative sampling, feature preprocessing, and one-epoch overfitting
+- [Reproducing HLLM](https://datawhalechina.github.io/torch-rechub/blog/hllm_reproduction): Extracting text representations, aligning vocabulary IDs with embedding rows, and reproducing the two-stage HLLM implementation in Torch-RecHub
+- [Reproducing HSTU](https://datawhalechina.github.io/torch-rechub/blog/hstu_reproduction): How Torch-RecHub implements Meta's HSTU operators and relative time and position bias, with a reproducible training workflow
+- [Reproducing TIGER](https://datawhalechina.github.io/torch-rechub/blog/tiger_reproduction): Generating discrete semantic IDs with RQ-VAE residual vector quantization and decoding them with trie-constrained T5 beam search
+
+## Community
+
+- [Frequently Asked Questions](https://datawhalechina.github.io/torch-rechub/community/faq): Troubleshoot Torch-RecHub installation, working directories, sample metrics, and shared feature embeddings
+- [Contributing](https://datawhalechina.github.io/torch-rechub/community/contributing): Report issues, set up a Torch-RecHub development environment, run tests, format code, and contribute recommendation models
+- [Changelog](https://datawhalechina.github.io/torch-rechub/community/changelog): Torch-RecHub version update history
+
+## Core
+
+- [Core Components](https://datawhalechina.github.io/torch-rechub/core/intro): How tensors move through Torch-RecHub, from feature declarations and batching to embeddings, training, evaluation, and export
+- [Feature Definitions](https://datawhalechina.github.io/torch-rechub/core/features): Declaring dense, sparse, and sequence features in Torch-RecHub, initializing embeddings, and sharing weights across fields
+- [Data Pipeline](https://datawhalechina.github.io/torch-rechub/core/data): In-memory datasets, task-specific data generators, and streaming large Parquet datasets with Torch-RecHub
+- [Training and Evaluation](https://datawhalechina.github.io/torch-rechub/core/evaluation): The four Torch-RecHub trainers (CTR, Match, MTL, and Seq), adaptive multi-task optimization, losses, and recommendation metrics
+
+## End-to-end tutorials
+
+- [Tutorial Overview](https://datawhalechina.github.io/torch-rechub/tutorials/intro): End-to-end recommendation tutorials and seven in-depth model walkthroughs for Torch-RecHub
+- [Click Prediction and Ranking](https://datawhalechina.github.io/torch-rechub/tutorials/ctr): Train rankers with tabular feature interactions and user behavior sequences on Criteo and Amazon Electronics samples
+- [Two-Tower Candidate Retrieval](https://datawhalechina.github.io/torch-rechub/tutorials/retrieval): Build retrieval examples on MovieLens-1M, train with explicit or in-batch negatives, search the item catalog, and evaluate Top-K results
+- [Multi-Task Learning](https://datawhalechina.github.io/torch-rechub/tutorials/pipeline): Compare MMoE, PLE, and ESMM for joint click and purchase prediction on an Ali-CCP shopping sample
+
+### Model walkthroughs
+
+#### Ranking
+
+- [DIN Target-Attention Ranking](https://datawhalechina.github.io/torch-rechub/tutorials/models/ranking/din): Use the Amazon Electronics sample to configure DIN's local activation unit, align target and history features, and train the model
+- [DIEN Interest Evolution Ranking](https://datawhalechina.github.io/torch-rechub/tutorials/models/ranking/dien): Build per-step negative histories on Amazon Electronics and train DIEN with its auxiliary loss and AUGRU
+- [BST Transformer Ranking](https://datawhalechina.github.io/torch-rechub/tutorials/models/ranking/bst): Build behavior sequences on Amazon Electronics, configure positional encodings and attention heads, and train BST
+
+#### Matching
+
+- [YouTubeDNN Retrieval](https://datawhalechina.github.io/torch-rechub/tutorials/models/matching/youtube_dnn): Build listwise candidate sets on MovieLens-1M, train YouTubeDNN, and evaluate retrieval with vector search
+- [MIND Multi-Interest Retrieval](https://datawhalechina.github.io/torch-rechub/tutorials/models/matching/mind): Train MIND with capsule dynamic routing on MovieLens-1M, retrieve candidates for multiple interests, and evaluate the merged results
+
+#### Multi-task
+
+- [Multi-gate Mixture-of-Experts (MMoE)](https://datawhalechina.github.io/torch-rechub/tutorials/models/multi_task/mmoe): Configure MMoE experts, gates, and adaptive task weighting for multi-task learning on Census-Income
+- [Progressive Layered Extraction (PLE)](https://datawhalechina.github.io/torch-rechub/tutorials/models/multi_task/ple): Configure task-specific and shared experts in PLE's CGC layers and train a multi-layer model on Census-Income
+
+## Getting Started
+
+- [Project Overview](https://datawhalechina.github.io/torch-rechub/guide/intro): Torch-RecHub's design, layered architecture, and choice of models for recommendation tasks
+- [Installation Guide](https://datawhalechina.github.io/torch-rechub/guide/install): Requirements, installation from PyPI or source, optional components, and PyTorch builds for different hardware
+- [Quick Start](https://datawhalechina.github.io/torch-rechub/guide/quick_start): Train DeepFM for click prediction and extract two-tower DSSM embeddings using the repository's sample datasets
+
+## Models
+
+- [Model Library](https://datawhalechina.github.io/torch-rechub/models/intro): A guide to more than 30 Torch-RecHub recommendation models, how to choose among them, and how to train them with a common interface
+- [Ranking and CTR Prediction Models](https://datawhalechina.github.io/torch-rechub/models/ranking): Architectures, constructor parameters, and input requirements for CTR prediction and ranking models in Torch-RecHub
+- [Matching and Retrieval Models](https://datawhalechina.github.io/torch-rechub/models/matching): Architectures, parameters, and retrieval workflows for two-tower, multi-interest, and sequential session models in Torch-RecHub
+- [Multi-Task Learning Models](https://datawhalechina.github.io/torch-rechub/models/mtl): Architectures and practical use of SharedBottom, ESMM, MMoE, PLE, and AITM in Torch-RecHub
+- [Sequential and Generative Recommendation Models](https://datawhalechina.github.io/torch-rechub/models/generative): Architectures and usage of HSTU, HLLM, RQ-VAE, and TIGER for large-scale sequential and generative recommendation in Torch-RecHub
+
+## Serving
+
+- [Production deployment](https://datawhalechina.github.io/torch-rechub/serving/intro): An overview of offline indexing, online two-tower ANN retrieval, and ONNX ranking in Torch-RecHub
+- [ONNX export and quantization](https://datawhalechina.github.io/torch-rechub/serving/onnx): Export dictionary-input models and individual towers to ONNX, then benchmark INT8 and FP16 inference
+- [Vector indexing](https://datawhalechina.github.io/torch-rechub/serving/vector_index): Compare Faiss, Annoy, and Milvus, choose a distance metric, and evaluate retrieval using the shared ANN index interface
+- [Verify inference and retrieval end to end](https://datawhalechina.github.io/torch-rechub/serving/demo): Standalone examples for comparing DeepFM predictions in PyTorch and ONNX Runtime and mapping DSSM retrieval results back to item IDs
+
+## Tools
+
+- [Development tools](https://datawhalechina.github.io/torch-rechub/tools/intro): An overview of computation graphs, experiment tracking, early stopping, and reproducible benchmarks in Torch-RecHub
+- [Model diagrams](https://datawhalechina.github.io/torch-rechub/tools/visualization): Trace the forward graph with torchview and Graphviz to inspect layer connections and tensor shapes in Jupyter or export them to a file
+- [Experiment tracking](https://datawhalechina.github.io/torch-rechub/tools/tracking): Record training metrics in TensorBoard, Weights & Biases, SwanLab, or an internal monitoring platform using the BaseLogger interface
+- [Callbacks (early stopping and checkpoints)](https://datawhalechina.github.io/torch-rechub/tools/callbacks): How EarlyStopper tracks a validation metric, when trainers save the best weights, and how to use it in a custom loop
+- [Benchmarks](https://datawhalechina.github.io/torch-rechub/tools/benchmark): Evaluation protocols, results, and reproduction commands for Torch-RecHub on five full public datasets
+
+## 中文
+
+### API
+
+- [torch-rechub API 文档](https://datawhalechina.github.io/torch-rechub/zh/api/api)
+
+### 博客
+
+- [召回模型训练与检索度量指南](https://datawhalechina.github.io/torch-rechub/zh/blog/match): 召回三大训练范式（Point/Pair/List-wise）、向量距离度量数学等价性与 Softmax 温度缩放机制详解
+- [排序模型训练、评估与调优指南](https://datawhalechina.github.io/torch-rechub/zh/blog/rank): 深入解析 CTR/精排模型的评估指标（AUC / GAUC / LogLoss）、负采样概率校准、特征预处理与 One-Epoch 过拟合治理
+- [HLLM 模型复现说明](https://datawhalechina.github.io/torch-rechub/zh/blog/hllm_reproduction): Torch-RecHub 中两阶段解耦版 HLLM 的文本表征提取、词表行号对齐契约与复现指南
+- [HSTU 模型复现说明](https://datawhalechina.github.io/torch-rechub/zh/blog/hstu_reproduction): Meta HSTU 模型在 Torch-RecHub 中的核心算子公式对齐、相对时空偏置实现与标准复现流程
+- [TIGER 复现说明](https://datawhalechina.github.io/torch-rechub/zh/blog/tiger_reproduction): 基于 RQ-VAE 多级残差向量量化构建离散语义 ID 与 T5 前缀树受限束搜索解码的 TIGER 生成式推荐复现指南
+
+### 场景全流程教程
+
+- [场景教程导览](https://datawhalechina.github.io/torch-rechub/zh/tutorials/intro): Torch-RecHub 端到端推荐场景教程与七篇进阶模型实战导航
+- [点击率预估与排序教程](https://datawhalechina.github.io/torch-rechub/zh/tutorials/ctr): 基于 Criteo 与 Amazon Electronics 样本完成表格特征交叉与用户行为序列排序全流程实战
+- [双塔候选召回教程](https://datawhalechina.github.io/torch-rechub/zh/tutorials/retrieval): 基于 MovieLens-1M 完成双塔样本构建、显式负采样与批内负采样训练、向量检索及 Top-K 评估全流程
+- [多任务联合学习教程](https://datawhalechina.github.io/torch-rechub/zh/tutorials/pipeline): 基于 Ali-CCP 电商样本联合预估点击与购买，对比 MMoE、PLE 与 ESMM
+
+#### 进阶模型实战
+
+##### 排序
+
+- [DIN 目标注意力排序实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/ranking/din): 基于 Amazon Electronics 样本详解 DIN 局部激活单元（Activation Unit）、特征对齐契约与完整训练代码
+- [DIEN 兴趣演化排序实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/ranking/dien): 基于 Amazon Electronics 构造逐时间步负采样历史序列，训练带辅助损失与 AUGRU 的 DIEN 模型
+- [BST Transformer 排序实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/ranking/bst): 基于 Amazon Electronics 样本详解 BST 行为序列拼接、位置编码、多头整除约束与训练流程
+
+##### 召回
+
+- [YouTubeDNN 召回实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/matching/youtube_dnn): 基于 MovieLens-1M 构造 List-wise 多候选样本，训练 YouTubeDNN 并完成向量检索召回评估
+- [MIND 多兴趣召回实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/matching/mind): 基于 MovieLens-1M 训练 MIND 胶囊网络动态路由模型，实现多兴趣向量检索与候选归并评估
+
+##### 多任务
+
+- [MMoE 多门控专家混合实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/multi_task/mmoe): 基于 Census-Income 多目标数据集详解 MMoE 专家网络配置、门控机制与自适应权重训练
+- [PLE 渐进分层提取实战](https://datawhalechina.github.io/torch-rechub/zh/tutorials/models/multi_task/ple): 基于 Census-Income 详解 PLE 分离专属与共享专家的 CGC 结构配置及多层渐进提取实战
+
+### 工具
+
+- [研发工具导览](https://datawhalechina.github.io/torch-rechub/zh/tools/intro): Torch-RecHub 模型计算图可视化、实验指标追踪、早停回调与标准化基准评测导览
+- [模型结构图](https://datawhalechina.github.io/torch-rechub/zh/tools/visualization): 基于 torchview 与 Graphviz 追踪模型前向计算图，在 Jupyter 查看或导出各层张量形状与拓扑结构
+- [实验追踪](https://datawhalechina.github.io/torch-rechub/zh/tools/tracking): 使用统一的 BaseLogger 接口将训练指标同步记录至 TensorBoard、Weights & Biases、SwanLab 或企业内部监控平台
+- [回调函数（早停与检查点）](https://datawhalechina.github.io/torch-rechub/zh/tools/callbacks): EarlyStopper 早停机制原理、最优权重持久化时机与自定义训练循环接入指南
+- [Benchmark 基准评测](https://datawhalechina.github.io/torch-rechub/zh/tools/benchmark): Torch-RecHub 在五大公开全量数据集上的标准化评测协议、对比结果与一键复现指南
+
+### 快速开始
+
+- [项目概览](https://datawhalechina.github.io/torch-rechub/zh/guide/intro): Torch-RecHub 的设计定位、分层架构与推荐任务选型导览
+- [安装指南](https://datawhalechina.github.io/torch-rechub/zh/guide/install): Torch-RecHub 环境依赖要求、PyPI 与源码安装方式、可选功能组件及多硬件后端配置说明
+- [快速上手](https://datawhalechina.github.io/torch-rechub/zh/guide/quick_start): 基于仓库内置样本快速完成 DeepFM 点击率预估训练与 DSSM 双塔召回向量提取
+
+### 核心组件
+
+- [核心组件导览](https://datawhalechina.github.io/torch-rechub/zh/core/intro): Torch-RecHub 从特征声明、数据组批、Embedding 表征到模型训练评估与导出的端到端张量契约
+- [特征定义](https://datawhalechina.github.io/torch-rechub/zh/core/features): Torch-RecHub 稠密、稀疏与序列特征声明、Embedding 初始化与跨字段权重共享契约
+- [数据流水线](https://datawhalechina.github.io/torch-rechub/zh/core/data): Torch-RecHub 内存数据集、任务专用 DataGenerator 与大规模 Parquet 流式加载详解
+- [训练与评估](https://datawhalechina.github.io/torch-rechub/zh/core/evaluation): Torch-RecHub 四大训练器（CTR / Match / MTL / Seq）、自适应多任务优化、损失函数与推荐评估指标详解
+
+### 模型库
+
+- [模型库导览](https://datawhalechina.github.io/torch-rechub/zh/models/intro): Torch-RecHub 30+ 推荐模型分类全景矩阵、选型路线与统一调用范式
+- [排序模型（Ranking / CTR）](https://datawhalechina.github.io/torch-rechub/zh/models/ranking): Torch-RecHub 点击率预估与精排模型原理、参数签名与工程约束详解
+- [召回模型（Matching / Retrieval）](https://datawhalechina.github.io/torch-rechub/zh/models/matching): Torch-RecHub 双塔匹配、多兴趣动态路由与序列会话召回模型原理、参数签名与检索流程详解
+- [多任务模型（Multi-Task Learning）](https://datawhalechina.github.io/torch-rechub/zh/models/mtl): Torch-RecHub 多任务联合学习模型（SharedBottom / ESMM / MMoE / PLE / AITM）原理与工程实践
+- [序列与生成式推荐模型（Generative Recommendation）](https://datawhalechina.github.io/torch-rechub/zh/models/generative): Torch-RecHub 大规模序列转导与生成式推荐模型（HSTU / HLLM / RQ-VAE / TIGER）原理与用法详解
+
+### 社区
+
+- [常见问题解答（FAQ）](https://datawhalechina.github.io/torch-rechub/zh/community/faq): Torch-RecHub 环境编译、工作目录路径、样本指标波动与特征表共享常见问题排查指南
+- [贡献指南](https://datawhalechina.github.io/torch-rechub/zh/community/contributing): Torch-RecHub Issue 反馈规范、开发环境搭建、单元测试、代码格式化与新增推荐模型指南
+- [版本日志](https://datawhalechina.github.io/torch-rechub/zh/community/changelog): Torch-RecHub 版本更新历史
+
+### 部署
+
+- [生产部署导览](https://datawhalechina.github.io/torch-rechub/zh/serving/intro): Torch-RecHub 离线索引构建、在线双塔 ANN 召回与 ONNX 精排推理架构导览
+- [ONNX 导出与量化](https://datawhalechina.github.io/torch-rechub/zh/serving/onnx): Torch-RecHub 字典输入模型的无侵入 ONNX 导出机制、双塔分拆导出与 INT8/FP16 量化基准测速
+- [向量检索封装](https://datawhalechina.github.io/torch-rechub/zh/serving/vector_index): Torch-RecHub 统一 ANN 向量索引接口（Faiss / Annoy / Milvus）选型对比、度量约定与召回评估实践
+- [端到端推理与检索校验](https://datawhalechina.github.io/torch-rechub/zh/serving/demo): 独立可运行的 DeepFM ONNX 精度对齐校验与 DSSM 双塔向量检索及原始 ID 映射实战脚本
+
+## Other
+
+- [Torch-RecHub](https://datawhalechina.github.io/torch-rechub): Reproduce 30+ classic and recent recommendation models with a common feature and training interface, from two-tower retrieval, feature crosses for ranking, and multi-task learning to generative recommendation and ONNX deployment.
+- [Torch-RecHub](https://datawhalechina.github.io/torch-rechub/zh): 在统一的特征与训练接口下复现 30+ 经典与前沿推荐模型，打通从双塔召回、特征交叉精排、多任务联合学习到生成式推荐与 ONNX 部署的完整链路。
+
+## Agent skills
+
+- [torch-rechub](https://datawhalechina.github.io/torch-rechub/.well-known/agent-skills/torch-rechub/SKILL.md): Read the torch-rechub docs instead of answering from memory. A lightweight PyTorch framework for recommendation systems with ranking, matching, multi-task, and serving workflows. Use when a task involves torch-rechub: how it works, how to set it up or configure it, or its API.
+
+## Agent resources
+
+- [llms-full.txt](https://datawhalechina.github.io/torch-rechub/llms-full.txt): The full Markdown of every page in one file.
+- [Page Markdown](https://datawhalechina.github.io/torch-rechub/index.md): Append `.md` to any page URL to fetch that page as raw Markdown.
+- [JSON API](https://datawhalechina.github.io/torch-rechub/api/docs/pages.json): Page index of the JSON docs API; each entry links the page's JSON and Markdown forms. Described by the OpenAPI document at https://datawhalechina.github.io/torch-rechub/openapi.json.
+- [Agent skills](https://datawhalechina.github.io/torch-rechub/.well-known/agent-skills/index.json): Agent Skills discovery index of the skills this site publishes.
+- [API catalog](https://datawhalechina.github.io/torch-rechub/.well-known/api-catalog): RFC 9727 linkset of the APIs documented here.
+- [AI catalog](https://datawhalechina.github.io/torch-rechub/.well-known/ai-catalog.json): ARD manifest of the agent-facing resources on this site (MCP server, skills, APIs).
+- [agent-readability.json](https://datawhalechina.github.io/torch-rechub/agent-readability.json): Manifest of every agent-facing artifact on this site.
+- [Sitemap](https://datawhalechina.github.io/torch-rechub/sitemap.xml): Every indexable page URL with its last-modified date.
