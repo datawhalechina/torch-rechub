@@ -110,6 +110,7 @@ export default defineConfig({
       ],
     },
   },
+  ai: { openInChat: ["claude", "chatgpt", "cursor"] },
   agents: {
     llmsTxt: {
       details: [
