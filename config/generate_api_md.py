@@ -10,12 +10,13 @@ from typing import Iterable
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_DIR = PROJECT_ROOT / "torch_rechub"
 OUTPUT_FILES = {
-    "en": PROJECT_ROOT / "docs" / "en" / "api" / "api.md",
-    "zh": PROJECT_ROOT / "docs" / "zh" / "api" / "api.md",
+    "en": PROJECT_ROOT / "docs" / "content" / "api" / "api.md",
+    "zh": PROJECT_ROOT / "docs" / "content" / "zh" / "api" / "api.md",
 }
 
 LOCALES = {
     "en": {
+        "sidebar_label": "Main API",
         "title": "torch-rechub API Reference",
         "generated_note": "> Generated from AST by scanning `torch_rechub/`. Files named `__init__.py` are excluded.",
         "module_label": "Module",
@@ -32,6 +33,7 @@ LOCALES = {
         },
     },
     "zh": {
+        "sidebar_label": "API 参考",
         "title": "torch-rechub API \u6587\u6863",
         "generated_note": "> \u57fa\u4e8e AST \u626b\u63cf `torch_rechub/` \u81ea\u52a8\u751f\u6210\u3002\u5df2\u6392\u9664 `__init__.py` \u6587\u4ef6\u3002",
         "module_label": "\u6a21\u5757",
@@ -572,7 +574,12 @@ def generate_markdown(package_dir: Path, locale: str) -> str:
     file_docs = [doc for path in iter_python_files(package_dir) if (doc := extract_file_doc(path))]
 
     lines: list[str] = [
-        f"# {locale_text['title']}",
+        "---",
+        f'title: "{locale_text["title"]}"',
+        f'sidebar: {{"label": "{locale_text["sidebar_label"]}"}}',
+        "---",
+        "",
+        f'<a id="{locale_text["title"].lower().replace(" ", "-")}"></a>',
         "",
         locale_text["generated_note"],
         "",
@@ -603,6 +610,21 @@ def generate_markdown(package_dir: Path, locale: str) -> str:
             render_function(lines, entity_level, func, locale)
         for cls in file_doc.classes:
             render_class(lines, entity_level, cls, locale)
+
+    # API bookmarks use the original site's punctuation and duplicate-name rules.
+    # Pin the generated identifiers so regenerating either language keeps those URLs.
+    used_ids: set[str] = set()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"#{2,6} `([^`]+)`", line)
+        if match:
+            base = re.sub(r"[^a-z0-9]+", "-", match[1].lower()).strip("-")
+            anchor = base
+            suffix = 0
+            while anchor in used_ids:
+                suffix += 1
+                anchor = f"{base}-{suffix}"
+            used_ids.add(anchor)
+            lines[index] = f"{line} {{#{anchor}}}"
 
     return "\n".join(lines).rstrip() + "\n"
 

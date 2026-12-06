@@ -138,11 +138,13 @@ venv.bak/
 # Rope project settings
 .ropeproject
 
-# vitepress documentation
+# Blume documentation
 node_modules/
-docs/.vitepress/dist
-docs/.vitepress/cache
-docs/.vitepress/.temp
+docs/.blume/
+docs/content/_excerpts/
+# Local output left by earlier VitePress builds
+docs/.vitepress/dist/
+docs/.vitepress/cache/
 
 # mypy
 .mypy_cache/

@@ -5,7 +5,7 @@
 **Study 30+ PyTorch recommender models alongside their papers, from two-tower retrieval to generative recommendation, and train them on your own data.**
 
 [![PyPI](https://img.shields.io/pypi/v/torch-rechub?style=flat-square&color=orange)](https://pypi.org/project/torch-rechub/)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](docs/en/guide/install.md)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](docs/content/guide/install.mdx)
 [![License](https://img.shields.io/badge/License-MIT-4c1?style=flat-square)](LICENSE)
 
 English | [简体中文](README_zh.md)
@@ -34,7 +34,7 @@ English | [简体中文](README_zh.md)
 * Python 3.10 or later
 * PyTorch 2.6 or later in the 2.x series
 
-For CPU training, follow the steps below. For GPU or NPU training, install the PyTorch build for your device first. [Device installation examples](docs/en/guide/install.md#install-pytorch-for-your-device)
+For CPU training, follow the steps below. For GPU or NPU training, install the PyTorch build for your device first. [Device installation examples](docs/content/guide/install.mdx#install-pytorch-for-your-device)
 
 ### Installation steps
 
@@ -59,7 +59,7 @@ uv sync
 
 ### Optional dependencies
 
-Install an extra with `uv sync --extra <name>` or `python -m pip install "torch-rechub[<name>]"`. The installation guide lists the extras and their system requirements. [Optional features](docs/en/guide/install.md#optional-features)
+Install an extra with `uv sync --extra <name>` or `python -m pip install "torch-rechub[<name>]"`. The installation guide lists the extras and their system requirements. [Optional features](docs/content/guide/install.mdx#optional-features)
 
 ## 🚀 Quick start
 
@@ -87,7 +87,7 @@ The script prints training loss, validation AUC, and test AUC, and saves the wei
 | ComirecSA | 0.834305 | 0.045861 | 0.081291 | 0.027935 | 0.039161 |
 | NARM | 0.806611 | 0.039073 | 0.074503 | 0.023360 | 0.034827 |
 
-[Full results and reproduction guide](docs/en/tools/benchmark.md)
+[Full results and reproduction guide](docs/content/tools/benchmark.mdx)
 
 ## 💡 Model library
 
@@ -96,7 +96,7 @@ The script prints training loss, validation AUC, and test AUC, and saves the wei
 * **Multi-task learning** — SharedBottom, ESMM, MMoE, PLE, and AITM.
 * **Sequential and generative recommendation** — HSTU, HLLM, TIGER, and RQ-VAE for building semantic IDs.
 
-[Model guides and papers](docs/en/models/intro.md)
+[Model guides and papers](docs/content/models/intro.md)
 
 ## Framework overview
 
@@ -135,7 +135,7 @@ torch-rechub/             # Root directory
 │   ├── matching/         # Matching task examples
 │   ├── ranking/          # Ranking task examples
 │   └── generative/       # Generative recommendation examples (HSTU, HLLM, etc.)
-├── docs/                 # Documentation (VitePress, multi-language)
+├── docs/                 # Documentation (Blume, multi-language)
 ├── tutorials/            # Jupyter tutorials
 ├── tests/                # Unit tests
 └── config/               # Configuration files

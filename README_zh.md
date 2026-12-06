@@ -5,7 +5,7 @@
 **对照论文读懂推荐模型，再用自己的数据验证效果——从双塔召回到生成式推荐，这里有 30 多种可训练的 PyTorch 实现。**
 
 [![PyPI](https://img.shields.io/pypi/v/torch-rechub?style=flat-square&color=orange)](https://pypi.org/project/torch-rechub/)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](docs/zh/guide/install.md)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square)](docs/content/zh/guide/install.mdx)
 [![License](https://img.shields.io/badge/License-MIT-4c1?style=flat-square)](LICENSE)
 
 [English](README.md) | 简体中文
@@ -34,7 +34,7 @@
 * Python 3.10+
 * PyTorch 2.6+（< 3.0）
 
-CPU 环境可直接按下文安装。使用 GPU 或 NPU 时，先按[设备安装示例](docs/zh/guide/install.md#按设备安装-pytorch)准备对应的 PyTorch 环境。
+CPU 环境可直接按下文安装。使用 GPU 或 NPU 时，先按[设备安装示例](docs/content/zh/guide/install.mdx#按设备安装-pytorch)准备对应的 PyTorch 环境。
 
 ### 安装步骤
 
@@ -60,7 +60,7 @@ uv sync
 
 ### 可选依赖
 
-可通过 `uv sync --extra <name>` 或 `python -m pip install "torch-rechub[<name>]"` 安装可选功能。各依赖组的用途与系统依赖见[可选功能](docs/zh/guide/install.md#可选功能)。
+可通过 `uv sync --extra <name>` 或 `python -m pip install "torch-rechub[<name>]"` 安装可选功能。各依赖组的用途与系统依赖见[可选功能](docs/content/zh/guide/install.mdx#可选功能)。
 
 ## 🚀 快速开始
 
@@ -88,7 +88,7 @@ uv run python run_criteo.py --model_name deepfm --epoch 1 --batch_size 8 --devic
 | ComirecSA | 0.834305 | 0.045861 | 0.081291 | 0.027935 | 0.039161 |
 | NARM | 0.806611 | 0.039073 | 0.074503 | 0.023360 | 0.034827 |
 
-[完整结果与复现方法](docs/zh/tools/benchmark.md)
+[完整结果与复现方法](docs/content/zh/tools/benchmark.mdx)
 
 ## 💡 已实现的模型
 
@@ -97,7 +97,7 @@ uv run python run_criteo.py --model_name deepfm --epoch 1 --batch_size 8 --devic
 * **多任务学习**　SharedBottom、ESMM、MMoE、PLE、AITM。
 * **序列与生成式推荐**　HSTU、HLLM、TIGER，以及用于构建语义 ID 的 RQ-VAE。
 
-[模型文档与论文](docs/zh/models/intro.md)
+[模型文档与论文](docs/content/zh/models/intro.md)
 
 ## 框架总览
 
@@ -136,7 +136,7 @@ torch-rechub/             # 根目录
 │   ├── matching/         # 召回任务示例
 │   ├── ranking/          # 排序任务示例
 │   └── generative/       # 生成式推荐示例（HSTU、HLLM 等）
-├── docs/                 # 文档（VitePress，多语言）
+├── docs/                 # 文档（Blume，多语言）
 ├── tutorials/            # Jupyter教程
 ├── tests/                # 单元测试
 └── config/               # 配置文件

@@ -1,19 +1,13 @@
 {
-  "name": "torch-rechub-docs",
+  "name": "torch-rechub",
+  "private": true,
   "version": "1.0.0",
   "description": "Documentation for Torch-RecHub",
+  "workspaces": ["docs"],
   "scripts": {
-    "docs:dev": "vitepress dev docs",
-    "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
-  },
-  "dependencies": {
-    "@fontsource/lora": "^5.2.6",
-    "lxgw-wenkai-screen-webfont": "^1.7.0",
-    "markdown-it-mathjax3": "^4.3.2",
-    "vitepress-plugin-image-viewer": "^1.1.6"
-  },
-  "devDependencies": {
-    "vitepress": "^2.0.0-alpha.15"
+    "docs:dev": "npm run dev --workspace docs --",
+    "docs:build": "npm run build --workspace docs",
+    "docs:preview": "npm run preview --workspace docs --",
+    "docs:validate": "npm run validate --workspace docs"
   }
 }

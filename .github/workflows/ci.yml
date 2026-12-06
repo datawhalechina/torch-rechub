@@ -282,7 +282,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          git add pyproject.toml uv.lock CHANGELOG.md docs/en/api/api.md docs/zh/api/api.md
+          git add pyproject.toml uv.lock CHANGELOG.md docs/content/api/api.md docs/content/zh/api/api.md
           if git diff --cached --quiet origin/main; then
             echo "Release metadata already synced to main"
           elif ! git diff --staged --quiet; then

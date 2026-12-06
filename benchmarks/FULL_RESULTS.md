@@ -1,6 +1,6 @@
 # Full-dataset benchmark results
 
-These experiments used one RTX 5080 (16 GB), PyTorch 2.9.1+cu130 and the Torch-RecHub models at commit `c330c81b`. Each table reports held-out test scores using one validation-selected checkpoint per model. [Data preparation and run commands](../docs/en/tools/benchmark.md)
+These experiments used one RTX 5080 (16 GB), PyTorch 2.9.1+cu130 and the Torch-RecHub models at commit `c330c81b`. Each table reports held-out test scores using one validation-selected checkpoint per model. [Data preparation and run commands](../docs/content/tools/benchmark.mdx)
 
 ## MovieLens-1M
 

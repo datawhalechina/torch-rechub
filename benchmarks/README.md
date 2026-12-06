@@ -31,7 +31,7 @@ WideDeep、DeepFM 和 DCN 使用同一训练、验证与测试切分，均训练
 | DeepFM | 0.758300 | 0.369325 |
 | DCN | 0.759873 | 0.369670 |
 
-其他数据集的模型对照、指标定义和复现命令见[中文 Benchmark 文档](../docs/zh/tools/benchmark.md)和[全量结果表](./FULL_RESULTS.md)。
+其他数据集的模型对照、指标定义和复现命令见[中文 Benchmark 文档](../docs/content/zh/tools/benchmark.mdx)和[全量结果表](./FULL_RESULTS.md)。
 
 ## 用自己的数据比较模型
 
@@ -56,7 +56,7 @@ criteo:
 python -m benchmarks.full criteo --device cuda:0
 ```
 
-默认报告位于 `benchmark_results/full/criteo/suite.md`。`suite.yaml` 保留原始指标和运行环境。此例按配置顺序训练两个排序模型，各自恢复验证点击 AUC 最高的权重，再评估同一测试集。省略 `epochs` 会沿用模板原有的轮数。临时换模型、轮数或输出目录也可以直接传 `--models`、`--epochs`、`--output`。[全量配置](./configs/full.yaml) · [数据下载与格式](../docs/zh/tools/benchmark.md)
+默认报告位于 `benchmark_results/full/criteo/suite.md`。`suite.yaml` 保留原始指标和运行环境。此例按配置顺序训练两个排序模型，各自恢复验证点击 AUC 最高的权重，再评估同一测试集。省略 `epochs` 会沿用模板原有的轮数。临时换模型、轮数或输出目录也可以直接传 `--models`、`--epochs`、`--output`。[全量配置](./configs/full.yaml) · [数据下载与格式](../docs/content/zh/tools/benchmark.mdx)
 
 ## 用自带样本跑通流程
 

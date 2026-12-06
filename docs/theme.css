@@ -1,0 +1,6 @@
+.home-logo {
+  float: inline-end;
+  width: clamp(5rem, 15vw, 9rem);
+  height: auto;
+  margin-inline-start: 1.5rem;
+}

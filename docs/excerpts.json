@@ -1,0 +1,6 @@
+{
+  "out": "content/_excerpts",
+  "excerpts": {
+    "changelog.md": "../CHANGELOG.md:2:"
+  }
+}
