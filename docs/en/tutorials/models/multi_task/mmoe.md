@@ -1,312 +1,123 @@
 ---
-title: MMOE Tutorial
-description: Train MMOE on purchase and click labels from Ali-CCP and inspect AUC for each task
+title: Multi-gate Mixture-of-Experts (MMoE)
+description: Configure MMoE experts, gates, and adaptive task weighting for multi-task learning on Census-Income
 ---
 
-# MMOE Tutorial
+# Multi-gate Mixture-of-Experts (MMoE)
 
-## 1. Model Overview and Use Cases
+When business objectives are only weakly correlated, their gradients can pull the shared layers of a `SharedBottom` model in different directions. **MMoE (Multi-gate Mixture-of-Experts)** replaces this shared base with parallel expert networks. Each task has its own lightweight softmax gate, which uses the input example to determine how much each expert contributes to that task.
 
-In Ali-CCP, purchase and click labels belong to the same impression and share the same input fields. MMOE gives both tasks access to several small networks called experts. Each task learns its own weights for combining the experts, so a given expert can contribute differently to purchase and click predictions.
-
-**Paper**: [Modeling Task Relationships in Multi-task Learning with Multi-gate Mixture-of-Experts](https://dl.acm.org/doi/pdf/10.1145/3219819.3220007)
-
-### Model Architecture
-
-The experts process the input, and each task's gate combines their outputs. A separate prediction layer for each task produces its probability. Keep these outputs in the same order as the label columns.
+**Paper:** [Modeling Task Relationships in Multi-task Learning with Multi-gate Mixture-of-Experts (KDD 2018)](https://dl.acm.org/doi/10.1145/3219819.3220007)
 
 ---
 
-## 2. Data Preparation and Preprocessing
+## 1. Tasks and Configuration
 
-This example uses the sampled **Ali-CCP** dataset and jointly predicts **CTR** and **CVR**.
+This example uses the bundled **Census-Income** multi-task dataset to train two binary classifiers jointly:
+- **Task 0 (main task):** Predict whether the person's annual income exceeds `$50K` (`income`).
+- **Task 1 (auxiliary task):** Predict whether their marital status is “never married” (`marital status`).
 
-### 2.1 Load and Process Data
-
-```python
-import pandas as pd
-import torch
-
-from torch_rechub.basic.features import DenseFeature, SparseFeature
-from torch_rechub.utils.data import DataGenerator
-
-# Load processed Ali-CCP sampled data
-df_train = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_train_sample.csv")
-df_val = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_val_sample.csv")
-df_test = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_test_sample.csv")
-print(f"Training rows: {len(df_train)}, validation rows: {len(df_val)}, test rows: {len(df_test)}")
-
-# Merge them once so feature processing stays consistent
-train_idx = df_train.shape[0]
-val_idx = train_idx + df_val.shape[0]
-data = pd.concat([df_train, df_val, df_test], axis=0)
-
-# Rename labels
-data.rename(columns={'purchase': 'cvr_label', 'click': 'ctr_label'}, inplace=True)
-```
-
-### 2.2 Define Features and Labels
-
-```python
-col_names = data.columns.tolist()
-
-# Separate dense and sparse features
-dense_cols = ['D109_14', 'D110_14', 'D127_14', 'D150_14', 'D508', 'D509', 'D702', 'D853']
-sparse_cols = [
-    col for col in col_names
-    if col not in dense_cols and col not in ['cvr_label', 'ctr_label']
-]
-
-# Define features
-features = [
-    SparseFeature(col, data[col].max() + 1, embed_dim=4) for col in sparse_cols
-] + [
-    DenseFeature(col) for col in dense_cols
-]
-
-# Task labels in output order: CVR, CTR.
-label_cols = ['cvr_label', 'ctr_label']
-used_cols = sparse_cols + dense_cols
-```
-
-### 2.3 Build Train / Validation / Test Sets
-
-```python
-x_train = {name: data[name].values[:train_idx] for name in used_cols}
-y_train = data[label_cols].values[:train_idx]
-
-x_val = {name: data[name].values[train_idx:val_idx] for name in used_cols}
-y_val = data[label_cols].values[train_idx:val_idx]
-
-x_test = {name: data[name].values[val_idx:] for name in used_cols}
-y_test = data[label_cols].values[val_idx:]
-
-# Build the DataLoaders.
-dg = DataGenerator(x_train, y_train)
-train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=x_val, y_val=y_val,
-    x_test=x_test, y_test=y_test,
-    batch_size=1024
-)
-```
+**Configuration tips**
+1. **Keep parameter counts comparable.** With `n_expert=8`, use modest hidden-layer widths for each expert, such as `[32, 16]` or `[16]`. An expert model with far more parameters than a single-model baseline can overfit a small dataset.
+2. **Align `task_types` with the label columns.** Column `i` of label matrix `y`, the model's `task_types[i]`, `tower_params_list[i]`, and metric `i` returned by `trainer.evaluate()` all refer to the same task.
 
 ---
 
-## 3. Model Configuration and Parameter Notes
+## 2. End-to-End Training
 
-### 3.1 Create the Model
-
-```python
-from torch_rechub.models.multi_task import MMOE
-
-model = MMOE(
-    features=features,
-    task_types=["classification", "classification"],   # Two classification tasks.
-    n_expert=8,                                         # One pool of experts shared by both tasks.
-    expert_params={"dims": [16]},                       # Expert network widths.
-    tower_params_list=[{"dims": [8]}, {"dims": [8]}]    # One output tower per task.
-)
-```
-
-### 3.2 Parameter Details
-
-| Parameter | Type | Description | Example setting |
-|------|------|------|--------|
-| `features` | `list[Feature]` | All input features | Dense and sparse features |
-| `task_types` | `list[str]` | Task type for each output | `"classification"` or `"regression"` |
-| `n_expert` | `int` | Number of expert networks | 4–16 |
-| `expert_params.dims` | `list[int]` | Hidden widths in each expert | `[16]` or `[32, 16]` |
-| `tower_params_list` | `list[dict]` | Tower configuration for each task | `{"dims": [8]}` per tower |
-
-With `n_expert=8`, both tasks have access to all eight experts. There are still only two entries in `tower_params_list`, one for each task's prediction network.
-
----
-
-## 4. Training Process and Code Example
-
-### 4.1 Train the Model
+Run the following script from the **repository root**:
 
 ```python
 import os
+import pandas as pd
+import torch
+from sklearn.preprocessing import MinMaxScaler
+
+from torch_rechub.basic.features import DenseFeature, SparseFeature
+from torch_rechub.models.multi_task import MMOE
 from torch_rechub.trainers import MTLTrainer
+from torch_rechub.utils.data import DataGenerator
 
 torch.manual_seed(2022)
-os.makedirs("./saved/mmoe", exist_ok=True)
+save_dir = "./saved/mmoe_census"
+os.makedirs(save_dir, exist_ok=True)
 
-mtl_trainer = MTLTrainer(
-    model,
-    task_types=["classification", "classification"],
-    optimizer_params={
-        "lr": 1e-3,
-        "weight_decay": 1e-4
-    },
-    n_epoch=50,
-    earlystop_patience=30,
-    device="cpu",
-    model_path="./saved/mmoe"
+# 1. Load the pre-split Census-Income training, validation, and test samples
+data_dir = "examples/ranking/data/census-income"
+df_train = pd.read_csv(f"{data_dir}/census_income_train_sample.csv")
+df_val = pd.read_csv(f"{data_dir}/census_income_val_sample.csv")
+df_test = pd.read_csv(f"{data_dir}/census_income_test_sample.csv")
+
+train_end = len(df_train)
+val_end = train_end + len(df_val)
+data = pd.concat([df_train, df_val, df_test], axis=0, ignore_index=True).fillna(0)
+
+label_cols = ["income", "marital status"]
+dense_cols = [
+    "age", "wage per hour", "capital gains", "capital losses",
+    "divdends from stocks", "num persons worked for employer", "weeks worked in year",
+]
+sparse_cols = [col for col in data.columns if col not in dense_cols and col not in label_cols]
+
+# 2. Fit the numerical feature scaler on the training range only
+scaler = MinMaxScaler().fit(data.loc[:train_end - 1, dense_cols])
+data[dense_cols] = scaler.transform(data[dense_cols])
+
+# 3. Declare features and build the multi-task DataLoaders
+features = [SparseFeature(col, vocab_size=int(data[col].max()) + 1, embed_dim=4) for col in sparse_cols] + [
+    DenseFeature(col) for col in dense_cols
+]
+feature_cols = sparse_cols + dense_cols
+
+def slice_xy(start: int, end: int | None):
+    part = data.iloc[start:end]
+    return {c: part[c].to_numpy() for c in feature_cols}, part[label_cols].to_numpy()
+
+x_train, y_train = slice_xy(0, train_end)
+x_val, y_val = slice_xy(train_end, val_end)
+x_test, y_test = slice_xy(val_end, None)
+
+dg = DataGenerator(x_train, y_train)
+train_dl, val_dl, test_dl = dg.generate_dataloader(
+    x_val=x_val, y_val=y_val, x_test=x_test, y_test=y_test, batch_size=256
 )
 
-mtl_trainer.fit(train_dl, val_dl)
-```
-
-### 4.2 Adaptive loss weights (optional)
-
-Use adaptive weights when the losses for different tasks have very different scales.
-
-```python
-import os
-
-os.makedirs("./saved/mmoe", exist_ok=True)
-
-mtl_trainer = MTLTrainer(
-    model,
-    task_types=["classification", "classification"],
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-4},
-    adaptive_params={"method": "uwl"},   # Uncertainty Weight Loss
-    n_epoch=50,
-    earlystop_patience=30,
-    device="cpu",
-    model_path="./saved/mmoe"
-)
-```
-
----
-
-## 5. Evaluation and Result Analysis
-
-### 5.1 Multi-task Evaluation
-
-```python
-auc = mtl_trainer.evaluate(mtl_trainer.model, test_dl)
-print(f"Test AUC: {auc}")
-# Output format: [cvr_auc, ctr_auc]
-```
-
-`evaluate()` returns a list with one AUC per task, in `task_types` order.
-
-The validation and test sets each contain 50 rows and only one purchase. Use the sample to check that `evaluate()` returns two AUCs in the expected order. For a model comparison, fix the data splits and check each task's positive and negative counts.
-
-## 6. Tuning Suggestions
-
-### 6.1 Key Tuning Points
-
-Record separate validation AUCs for purchases and clicks. Then change only `n_expert` and run again on the same split. Each additional expert processes every sample, so record the training time as well.
-
-### 6.2 MMOE vs Other Multi-task Models
-
-| Model | How parameters are shared | When to try it |
-|------|------------|---------|
-| SharedBottom | All tasks share the bottom layers | Closely related tasks |
-| MMOE | Gates weight a shared pool of experts | Tasks with competing objectives |
-| PLE | Successive layers of shared and task-specific experts | More complex multi-task problems |
-
----
-
-## 7. FAQ and Troubleshooting
-
-### Q1: One task keeps getting much lower AUC. What should I do?
-Check the number of positives first. This validation set contains one purchase, so a lower purchase AUC than click AUC alone tells you little about interference between tasks. Compare the same task's AUC when trained alone and jointly, using the same split.
-
-### Q2: Does `task_types` support regression tasks?
-Yes. Set `task_types=["classification", "regression"]`. The trainer uses binary cross-entropy for classification and mean squared error for regression.
-
-### Q3: How do I add more tasks?
-Add more entries to `task_types` and `tower_params_list`, and make sure your labels are aligned with the task order.
-
-```python
+# 4. Instantiate MMoE with eight shared experts, two task-specific gates, and two output towers
+task_types = ["classification", "classification"]
 model = MMOE(
     features=features,
-    task_types=["classification", "classification", "regression"],  # Three tasks.
+    task_types=task_types,
     n_expert=8,
-    expert_params={"dims": [16]},
-    tower_params_list=[{"dims": [8]}, {"dims": [8]}, {"dims": [8]}]
+    expert_params={"dims": [32, 16], "dropout": 0.2, "activation": "relu"},
+    tower_params_list=[
+        {"dims": [16, 8], "dropout": 0.2, "activation": "relu"},
+        {"dims": [16, 8], "dropout": 0.2, "activation": "relu"},
+    ],
 )
-```
 
-### Q4: Why does training get slower when `n_expert` increases?
-Compute grows linearly with the number of experts. Try narrower expert networks when comparing accuracy and training cost.
+# 5. Train with MTLTrainer using UWL loss weighting and task 0 (income) AUC for early stopping
+trainer = MTLTrainer(
+    model,
+    task_types=task_types,
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+    adaptive_params={"method": "uwl"},
+    n_epoch=10,
+    earlystop_taskid=0,
+    earlystop_patience=4,
+    device="cpu",  # Use "cuda:0" for GPU training
+    model_path=save_dir,
+)
+trainer.fit(train_dl, val_dl)
+
+income_auc, marital_auc = trainer.evaluate(trainer.model, test_dl)
+print(f"[MMoE] Test Income AUC: {income_auc:.4f}, Marital Status AUC: {marital_auc:.4f}")
+```
 
 ---
 
-## Full Example
+## 3. Tuning and Further Improvements
 
-```python
-import os
-import pandas as pd
-import torch
-
-from torch_rechub.basic.features import DenseFeature, SparseFeature
-from torch_rechub.models.multi_task import MMOE
-from torch_rechub.trainers import MTLTrainer
-from torch_rechub.utils.data import DataGenerator
-
-
-def main():
-    torch.manual_seed(2022)
-    os.makedirs("./saved/mmoe", exist_ok=True)
-
-    # 1. Load the data.
-    df_train = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_train_sample.csv")
-    df_val = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_val_sample.csv")
-    df_test = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_test_sample.csv")
-
-    train_idx = df_train.shape[0]
-    val_idx = train_idx + df_val.shape[0]
-    data = pd.concat([df_train, df_val, df_test], axis=0)
-    data.rename(columns={'purchase': 'cvr_label', 'click': 'ctr_label'}, inplace=True)
-
-    # 2. Define the features.
-    dense_cols = ['D109_14', 'D110_14', 'D127_14', 'D150_14', 'D508', 'D509', 'D702', 'D853']
-    sparse_cols = [
-        col for col in data.columns
-        if col not in dense_cols and col not in ['cvr_label', 'ctr_label']
-    ]
-
-    features = [SparseFeature(col, data[col].max() + 1, embed_dim=4) for col in sparse_cols] \
-        + [DenseFeature(col) for col in dense_cols]
-
-    label_cols = ['cvr_label', 'ctr_label']
-    used_cols = sparse_cols + dense_cols
-
-    # 3. Build the datasets.
-    x_train = {name: data[name].values[:train_idx] for name in used_cols}
-    y_train = data[label_cols].values[:train_idx]
-    x_val = {name: data[name].values[train_idx:val_idx] for name in used_cols}
-    y_val = data[label_cols].values[train_idx:val_idx]
-    x_test = {name: data[name].values[val_idx:] for name in used_cols}
-    y_test = data[label_cols].values[val_idx:]
-
-    dg = DataGenerator(x_train, y_train)
-    train_dl, val_dl, test_dl = dg.generate_dataloader(
-        x_val=x_val, y_val=y_val, x_test=x_test, y_test=y_test, batch_size=1024
-    )
-
-    # 4. Create the model.
-    model = MMOE(
-        features=features,
-        task_types=["classification", "classification"],
-        n_expert=8,
-        expert_params={"dims": [16]},
-        tower_params_list=[{"dims": [8]}, {"dims": [8]}]
-    )
-
-    # 5. Train.
-    mtl_trainer = MTLTrainer(
-        model,
-        task_types=["classification", "classification"],
-        optimizer_params={"lr": 1e-3, "weight_decay": 1e-4},
-        n_epoch=50,
-        earlystop_patience=30,
-        device="cpu",
-        model_path="./saved/mmoe"
-    )
-    mtl_trainer.fit(train_dl, val_dl)
-
-    # 6. Evaluate.
-    auc = mtl_trainer.evaluate(mtl_trainer.model, test_dl)
-    print(f"Test AUC (CVR, CTR): {auc}")
-
-
-if __name__ == "__main__":
-    main()
-```
+1. **Compare task loss weights.**
+   The example uses UWL to learn task weights. Omit `adaptive_params` to average the two task losses. Compare income and marital status AUC under both settings on the same validation set.
+2. **Check for a seesaw effect.**
+   If one task's AUC improves while the other falls substantially below its single-task baseline, the shared experts may still be entangling their representations. Try [Progressive Layered Extraction](/tutorials/models/multi_task/ple), which separates task-specific experts explicitly.

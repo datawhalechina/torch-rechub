@@ -1,124 +1,129 @@
 ---
-title: Installation
-description: Install Torch-RecHub from PyPI or from source and check that PyTorch can use your device.
+title: Installation Guide
+description: Requirements, installation from PyPI or source, optional components, and PyTorch builds for different hardware
 ---
 
-# Installation
+# Installation Guide
 
-Install from source to follow the tutorials with the sample datasets in the repository. To use Torch-RecHub in an existing training project, install the PyPI package and import `torch_rechub`.
+Choose an installation method based on how you plan to use Torch-RecHub:
+- **Use the models and trainers in your own project.** Install the stable release from PyPI to import `torch_rechub`.
+- **Run the repository's tutorials and sample datasets, or develop the framework.** Clone the repository and install it from source in editable mode.
+
+---
 
 ## Requirements
 
-- Python 3.10 or later
-- PyTorch `>=2.6,<3`
+- **Python**: `>= 3.10` (3.10, 3.11, and 3.12 are supported)
+- **PyTorch**: `>= 2.6.0, < 3.0`
 
-The package installs NumPy (1.26.4 or later), pandas (2.1 or later) and scikit-learn (1.4 or later). Generative models also use the optional Transformers dependency (`>=4.57.3,<5`).
+Installation resolves the core dependencies `numpy>=1.26.4`, `pandas>=2.1.0`, `scikit-learn>=1.4.0`, and `tqdm>=4.66.0`. Install extras as needed for features such as vector search, ONNX quantization, and generative recommendation.
 
-## Install Torch-RecHub
+---
 
-On a CPU, choose either the release package or a source installation. For a GPU or NPU, first install a compatible PyTorch build in the environment where you will run Torch-RecHub. [PyTorch device examples](#install-pytorch-for-your-device)
+## Installation Methods
 
-### In an existing project
+On CPU, run one of the installation commands below. For NVIDIA GPUs, AMD GPUs, or Huawei Ascend NPUs, first [install PyTorch for your device](#install-pytorch-for-your-device), then install Torch-RecHub in the same virtual environment.
+
+### Option 1: Install the PyPI Release
 
 ```bash
 python -m pip install torch-rechub
 ```
 
-### Optional features
+### Option 2: Install from Source (Recommended for the Examples)
 
-The base installation can train models such as DeepFM and DSSM. Add an extra when you need to draw a diagram, export to ONNX or search an index. The commands below install the release package. In a source checkout, use the extra name with uv, for example `uv sync --extra visualization`.
-
-| Feature | Installation command |
-| --- | --- |
-| Generative models | `python -m pip install "torch-rechub[generative]"` |
-| Parquet streaming | `python -m pip install "torch-rechub[bigdata]"` |
-| ONNX export and quantization | `python -m pip install "torch-rechub[onnx]"` |
-| Model diagrams | `python -m pip install "torch-rechub[visualization]"` |
-| Experiment tracking | `python -m pip install "torch-rechub[tracking]"` |
-| Vector search | `python -m pip install "torch-rechub[annoy]"`. Choose `annoy`, `faiss` or `milvus` to match your backend. |
-| Tests, formatters and type checking | `python -m pip install "torch-rechub[dev]"` |
-| All optional features | `python -m pip install "torch-rechub[all]"` |
-
-To render model diagrams, install Graphviz on the system as well. The `dot` executable must be on your path.
-
-For a single script, you can install its extras as part of the command with `uv run --extra <name> python <script.py>`. Repeat `--extra` when a script needs more than one group.
-
-### From source
-
-The checkout includes example scripts and sample data. These commands download it and create a project environment in `.venv`.
+The PyPI wheel excludes the repository's end-to-end scripts (`examples/`) and small sample datasets. To set up the development environment, use `uv`:
 
 ```bash
-# Install uv if it is not already available.
+# 1. Install uv with pip if you do not already have it
 python -m pip install uv
 
-# Clone the repository.
+# 2. Clone the repository
 git clone https://github.com/datawhalechina/torch-rechub.git
 cd torch-rechub
 
-# Create .venv, install locked dependencies and install the project in editable mode.
+# 3. Create .venv, install the locked dependencies, and install torch-rechub in editable mode
 uv sync
 ```
 
-If your active environment already has a device-specific PyTorch build, use `uv pip install -e .` in place of the final `uv sync`. Run the examples with that environment's `python`.
+::: tip Editable installation in an existing virtual environment
+If a Conda or custom virtual environment already has the PyTorch build you need for CUDA, ROCm, or CANN, activate it and run `uv pip install -e .` (or `python -m pip install -e .`) to keep that accelerator build. For code or documentation pull requests, see [Contributing](/community/contributing).
+:::
 
-## Set up a contribution
+---
 
-To submit a pull request, fork the repository on GitHub and clone your fork. Replace `YOUR_USERNAME` below with your GitHub username.
+## Optional Dependencies (Extras)
+
+The base installation supports training all retrieval, ranking, and multi-task models. Install the relevant extras for streaming large datasets, generative models, ONNX export and quantization, or vector search.
+
+| Feature | Install from PyPI | Sync from source with `uv` | Main third-party packages |
+| :--- | :--- | :--- | :--- |
+| **Generative recommendation** (TIGER, HLLM, etc.) | `python -m pip install "torch-rechub[generative]"` | `uv sync --extra generative` | `transformers`, `accelerate` |
+| **Streaming Parquet data** | `python -m pip install "torch-rechub[bigdata]"` | `uv sync --extra bigdata` | `pyarrow` |
+| **ONNX export and quantization** | `python -m pip install "torch-rechub[onnx]"` | `uv sync --extra onnx` | `onnx`, `onnxscript`, `onnxruntime`, `onnxconverter-common` |
+| **Model graph visualization** | `python -m pip install "torch-rechub[visualization]"` | `uv sync --extra visualization` | `torchview`, `graphviz` |
+| **Experiment tracking** | `python -m pip install "torch-rechub[tracking]"` | `uv sync --extra tracking` | `wandb`, `swanlab`, `tensorboardX` |
+| **Vector search (Annoy / Faiss / Milvus)** | `python -m pip install "torch-rechub[faiss]"` (or use `annoy` / `milvus`) | `uv sync --extra faiss` | `faiss-cpu` / `annoy` / `pymilvus` |
+| **Benchmark suite** | `python -m pip install "torch-rechub[benchmark]"` | `uv sync --extra benchmark` | `pyyaml` |
+| **All optional runtime components** | `python -m pip install "torch-rechub[all]"` | `uv sync --extra all` | All runtime dependencies listed above |
+| **Unit tests and code checks** | `python -m pip install "torch-rechub[dev]"` | `uv sync --group dev` | `pytest`, `flake8`, `yapf`, `isort`, `mypy` |
+
+::: info System dependencies
+- To render model diagrams with `visualization`, also install [Graphviz](https://graphviz.org/download/) on your operating system and ensure the `dot` command is available in your terminal.
+- To run a script that needs additional packages from the source tree, combine `--extra` flags, for example: `uv run --extra benchmark --extra annoy python -m benchmarks.runner ...`.
+:::
+
+---
+
+## Install PyTorch for Your Device {#install-pytorch-for-your-device}
+
+Install a PyTorch distribution that matches the accelerator on your machine:
+
+- **NVIDIA GPU**: Choose a build compatible with the maximum CUDA version your GPU driver supports. See the [PyTorch installation guide](https://pytorch.org/get-started/locally/).
+- **AMD GPU**: Choose the ROCm wheel index for your GPU architecture, such as `gfx1100` or `gfx1151`. See the [AMD ROCm installation guide](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/).
+- **Huawei Ascend NPU**: Install CANN and source its environment setup script, then install matching versions of `torch` and `torch-npu` using the [Ascend PyTorch compatibility matrix](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md).
+
+The following commands illustrate common hardware configurations. With `uv`, replace `python -m pip` with `uv pip`.
 
 ```bash
-# 1. Fork the project and clone your fork.
-git clone https://github.com/YOUR_USERNAME/torch-rechub.git
-cd torch-rechub
-
-# 2. Install dependencies in the project environment.
-uv sync
-
-# 3. Run the tests against the editable installation.
-uv run pytest
-```
-
-## Install PyTorch for your device
-
-Choose the build for your hardware and driver.
-
-- **NVIDIA GPU.** Select a CUDA build compatible with the installed driver. [PyTorch installation guide](https://pytorch.org/get-started/locally/)
-- **AMD GPU.** Find the ROCm packages for your GPU model. [AMD ROCm documentation](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/)
-- **Huawei Ascend NPU.** Install and load CANN, then choose the matching PyTorch and `torch-npu` versions. [Ascend compatibility table](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md)
-
-The commands below illustrate one setup for each device. Run the one that matches your machine in the active Python environment. With uv, substitute `uv pip` for `python -m pip`.
-
-```bash
-# CPU-only build for Linux or Windows
+# CPU only (Linux / Windows)
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-# NVIDIA GPU example using CUDA 12.6
+# NVIDIA GPU (CUDA 12.6 example)
 python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 
-# AMD GPU example for the Ryzen AI Max+ 395 (gfx1151)
+# AMD GPU (ROCm on gfx1151 example)
 python -m pip install --index-url https://repo.amd.com/rocm/whl/gfx1151/ "rocm[libraries,devel]" torch torchvision torchaudio
 
-# Huawei Ascend NPU, if the default package versions match the installed CANN version
+# Huawei Ascend NPU (match the active CANN version)
 python -m pip install torch torch-npu
 ```
 
-Use `device="cuda:0"` in the trainer for the first NVIDIA or AMD GPU. For the first Ascend NPU, import `torch_npu` and use `device="npu:0"`.
+When setting the device in a Torch-RecHub trainer:
+- For **NVIDIA CUDA and AMD ROCm**, use `device="cuda:0"`.
+- For a **Huawei Ascend NPU**, add `import torch_npu` at the start of your script and use `device="npu:0"`.
 
-## Verify the installation
+---
 
-Print the package version from the environment where you installed Torch-RecHub.
+## Verify the Installation
+
+Check the installed `torch_rechub` version:
 
 ```bash
 python -c "import torch_rechub; print(torch_rechub.__version__)"
 ```
 
-If you use an accelerator, choose the command for your device and check that PyTorch can create a tensor on it.
+If you have configured a GPU or NPU, check that you can allocate a tensor on the accelerator:
 
 ```bash
-# NVIDIA CUDA or AMD ROCm
+# Check NVIDIA CUDA or AMD ROCm
 python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
 
-# Huawei Ascend: load the CANN environment first.
+# Check Huawei Ascend NPU (load the CANN environment variables first)
 python -c "import torch, torch_npu; print(torch.zeros(1, device='npu:0').device)"
 ```
 
-If Python cannot find `torch_rechub` after a source installation, run `uv run python` from the repository root to use the project environment. If the device check fails, look up the full error together with your accelerator model, driver or CANN version, and PyTorch version. [FAQ](/community/faq) · [GitHub issues](https://github.com/datawhalechina/torch-rechub/issues)
+::: tip Troubleshooting
+- If a source installation gives `ModuleNotFoundError: No module named 'torch_rechub'`, check that the repository's `.venv` is active, or start the script with `uv run python ...`.
+- For common environment issues, such as a missing C++ toolchain when building `annoy` on Windows, see the [FAQ](/community/faq) or open a [GitHub issue](https://github.com/datawhalechina/torch-rechub/issues).
+:::

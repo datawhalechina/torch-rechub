@@ -5,6 +5,8 @@ description: Compare the cross layers of DCN and DCNv2 using the same Criteo fea
 
 # DCN / DCNv2 Tutorial
 
+The [tabular ranking tutorial](/tutorials/ctr#_1-tabular-ranking-compare-deepfm-widedeep-and-dcn) now trains DCN alongside WideDeep and DeepFM. See the model reference for [DCN](/models/ranking#_6-dcn) and [DCNv2](/models/ranking#_7-dcnv2).
+
 ## 1. Model Overview and Use Cases
 
 DCN learns combinations of input fields in its cross layers while a multilayer network processes the same fields. Two fields can each contribute to the click score individually and have a different effect when they occur together. Train DCN or DCNv2 on the same Criteo sample below.

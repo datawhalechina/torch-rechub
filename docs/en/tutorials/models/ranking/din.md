@@ -1,297 +1,140 @@
 ---
-title: DIN Tutorial
-description: Use the current candidate to weight each action in the user's history
+title: DIN Target-Attention Ranking
+description: Use the Amazon Electronics sample to configure DIN's local activation unit, align target and history features, and train the model
 ---
 
-# DIN Tutorial
+# DIN Target-Attention Ranking
 
-## 1. Model Overview and Use Cases
+Traditional deep ranking models often mean-pool all of a user's past clicks into one fixed vector. Whether the candidate is a mechanical keyboard or a sports bottle, the user embedding stays the same, and distinct interests can dilute one another.
 
-Imagine a shopper who has browsed both headphones and monitors. When the candidate is a new pair of headphones, which past interactions help predict the click? DIN scores each historical action using the candidate and combines the weighted history into one vector. A different candidate can give the same history different weights.
+**DIN (Deep Interest Network)** introduces a **local activation unit (target attention)**. It uses the candidate item embedding as a query, calculates a relevance weight for each historical action, and takes a weighted sum. The resulting representation of the user's interests is specific to the candidate.
 
-**Paper**: [Deep Interest Network for Click-Through Rate Prediction](https://arxiv.org/abs/1706.06978)
-
-### Model Architecture
+**Paper:** [Deep Interest Network for Click-Through Rate Prediction (KDD 2018)](https://arxiv.org/abs/1706.06978)
 
 <div align="center">
   <img src="/img/models/din_arch.png" alt="DIN Model Architecture" width="600"/>
 </div>
 
-The Activation Unit takes a candidate vector and a sequence of history vectors. It outputs a representation of the history for that particular candidate. The model then combines it with the candidate and user features to predict a click probability.
+---
+
+## 1. Feature Configuration
+
+Follow these three conventions when declaring features for `DIN` in Torch-RecHub:
+
+1. **Give the three feature groups distinct roles.**
+   - `features` contains static user and context features, such as `user_id`. **Keep candidate item features out of this list.** The model already appends `target_features` to the top MLP input.
+   - `target_features` contains the current candidate's fields, such as `[target_item_id, target_cate_id]`.
+   - `history_features` contains historical fields, such as `[hist_item_id, hist_cate_id]`. **Match `target_features` in list length, field order, and `embed_dim` at each position.**
+2. **Use `pooling="concat"` and `shared_with`.**
+   At every time step, `ActivationUnit` computes the four-way interaction $[v_a, h_t, v_a - h_t, v_a \odot h_t]$. Set `pooling="concat"` on `history_features` to preserve the time axis, and use `shared_with` to reuse the corresponding candidate embedding table.
+3. **Set `padding_idx=0` explicitly.**
+   By default, `generate_seq_feature` uses `0` to pad histories shorter than the maximum length. Pass `padding_idx=0` for both candidate and sequence features so padded positions receive zero attention weight.
 
 ---
 
-## 2. Data Preparation and Preprocessing
+## 2. End-to-End Training
 
-The Amazon Electronics sample includes user IDs, item IDs, categories and interaction times. Build examples in chronological order, retaining the items and categories the user saw before each candidate.
-
-### 2.1 Load Data and Build Sequences
+Run the following complete script from the **repository root**. It reads the bundled Amazon Electronics interaction sample.
 
 ```python
-import numpy as np
+import os
 import pandas as pd
 import torch
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.ranking import DIN
+from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
 
-# Load data
-data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+torch.manual_seed(2022)
+save_dir = "./saved/din_amazon"
+os.makedirs(save_dir, exist_ok=True)
 
-# Generate historical sequence features automatically
-# The function sorts by time_col and creates hist_item_id and similar sequences for each sample
-train, val, test = generate_seq_feature(
+# 1. Load raw interactions and generate historical sequences in ascending timestamp order
+data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+train_df, val_df, test_df = generate_seq_feature(
     data=data,
     user_col="user_id",
     item_col="item_id",
     time_col="time",
-    item_attribute_cols=["cate_id"] # Also generate historical sequences for item attributes
+    item_attribute_cols=["cate_id"],  # Also generate the category history hist_cate_id for the items
+    max_len=50,
 )
 
-# Get feature vocabulary sizes
-n_users = data["user_id"].max()
-n_items = data["item_id"].max()
-n_cates = data["cate_id"].max()
-```
+n_users = int(data["user_id"].max())
+n_items = int(data["item_id"].max())
+n_cates = int(data["cate_id"].max())
 
-### 2.2 Define Feature Lists
-
-DIN divides its features into three groups: `features` (user-profile and context features), `target_features` (the current candidate item), and `history_features` (historical sequences). `target_features` and `history_features` must correspond **one-to-one** in number, order, and `embed_dim`; the model pairs them by index when computing attention.
-
-```python
-# 1. User-profile/context features (do not repeat target features here)
+# 2. Declare context, candidate, and history features, aligning corresponding fields by position
 features = [
     SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8),
 ]
-
-# 2. Current candidate-item features
 target_features = [
     SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
     SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
 ]
-
-# 3. Historical behavior sequence features (History Features)
-# Note: shared_with must point to the corresponding target feature so they share an embedding space
 history_features = [
     SequenceFeature(
         "hist_item_id",
         vocab_size=n_items + 1,
         embed_dim=8,
-        pooling="concat",     # Must use concat so the Activation Unit can process the sequence
-        shared_with="target_item_id", padding_idx=0
+        pooling="concat",
+        shared_with="target_item_id",
+        padding_idx=0,
     ),
     SequenceFeature(
         "hist_cate_id",
         vocab_size=n_cates + 1,
         embed_dim=8,
-        pooling="concat",     # Must use concat
-        shared_with="target_cate_id", padding_idx=0
-    )
+        pooling="concat",
+        shared_with="target_cate_id",
+        padding_idx=0,
+    ),
 ]
-```
 
-For the history `[3, 0, 0]`, the valid-position mask is `[1, 0, 0]`. `shared_with` lets the candidate and history use the same embedding table, and `padding_idx=0` tells the attention layer to ignore the padding.
+# 3. Convert the data to feature dictionaries and create DataLoaders
+train_x, val_x, test_x = df_to_dict(train_df), df_to_dict(val_df), df_to_dict(test_df)
+train_y, val_y, test_y = train_x.pop("label"), val_x.pop("label"), test_x.pop("label")
 
-### 2.3 Build Input Dictionaries and DataLoaders
-
-```python
-# Convert DataFrames to the dictionary format accepted by the model
-train_dict = df_to_dict(train)
-val_dict = df_to_dict(val)
-test_dict = df_to_dict(test)
-
-train_y, val_y, test_y = train_dict.pop("label"), val_dict.pop("label"), test_dict.pop("label")
-
-# Create DataLoaders
-dg = DataGenerator(train_dict, train_y)
+dg = DataGenerator(train_x, train_y)
 train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=val_dict, y_val=val_y,
-    x_test=test_dict, y_test=test_y,
-    batch_size=4096
+    x_val=val_x, y_val=val_y, x_test=test_x, y_test=test_y, batch_size=512
 )
-```
 
----
-
-## 3. Model Configuration and Parameter Reference
-
-### 3.1 Create the Model
-
-```python
-from torch_rechub.models.ranking import DIN
-
+# 4. Instantiate DIN. Both the top MLP and the ActivationUnit use the adaptive Dice activation by default.
 model = DIN(
     features=features,
-    history_features=history_features,  # Historical sequences
-    target_features=target_features,    # Current candidate item, attended against the history step by step
-    mlp_params={
-        "dims": [256, 128]
-    },
+    history_features=history_features,
+    target_features=target_features,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
     attention_mlp_params={
-        "dims": [256, 128]
-    }
-)
-```
-
-### 3.2 Parameter Details
-
-| Parameter | Type | Description | Suggested Value |
-|------|------|------|--------|
-| `features` | `list[Feature]` | User-profile and context features, excluding history and target features | |
-| `history_features` | `list[Feature]` | Historical sequence features; must be `SequenceFeature` instances with `pooling="concat"` | |
-| `target_features` | `list[Feature]` | Current candidate-item features, paired with `history_features` by index | |
-| `mlp_params` | `dict` | Top-level prediction MLP parameters (`activation` is fixed internally to `dice`, so do not pass it) | `{"dims": [256, 128]}` |
-| `attention_mlp_params` | `dict` | Target-attention network (Activation Unit) parameters (defaults: `activation="dice"`, `use_softmax=False`) | `{"dims": [256, 128]}` |
-
-Match item IDs with item IDs and categories with categories. Even when both fields have width 8, swapping their order makes attention compare vectors with different meanings.
-
----
-
-## 4. Training Process and Code Example
-
-```python
-import os
-from torch_rechub.trainers import CTRTrainer
-
-os.makedirs("./saved/din", exist_ok=True)
-
-ctr_trainer = CTRTrainer(
-    model,
-    optimizer_params={
-        "lr": 1e-3,
-        "weight_decay": 1e-3
+        "dims": [64, 32],
+        "activation": "dice",
+        "use_softmax": False,  # Keep the paper's setting: skip softmax normalization to retain differences in user activity
     },
-    n_epoch=5,
-    earlystop_patience=2,
-    device="cpu", # Or "cuda:0"
-    model_path="./saved/din"
 )
 
-# Start training
-ctr_trainer.fit(train_dl, val_dl)
+# 5. Train, use validation for early stopping, and evaluate on the test set
+trainer = CTRTrainer(
+    model,
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+    n_epoch=5,
+    earlystop_patience=3,
+    device="cpu",  # Use "cuda:0" for GPU training
+    model_path=save_dir,
+)
+trainer.fit(train_dl, val_dl)
+test_auc = trainer.evaluate(trainer.model, test_dl)
+print(f"DIN Test ROC-AUC: {test_auc:.4f}")
 ```
 
 ---
 
-## 5. Model Evaluation and Result Analysis
+## 3. Tuning and Common Questions
 
-```python
-auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
-```
-
----
-
-## 6. Tuning Suggestions
-
-With `use_softmax=False`, the attention weights enter the weighted sum directly. With `True`, the model normalizes the weights over valid history positions. Use the same training data and history length to compare the two settings.
-
----
-
-## 7. FAQ and Troubleshooting
-
-### Q1: Why must `SequenceFeature` use `pooling="concat"`?
-DIN scores each history position separately. `pooling="concat"` preserves the time axis of `[batch, seq_len, embed_dim]` so attention can compare the candidate with each past item.
-
-### Q2: Why do I get a `dimension mismatch` error or an unexpected tensor size?
-Check that the lists have the same length and matching order. If the first history field is `hist_item_id`, the first target should be `target_item_id` with the same embedding width.
-
----
-
-## 8. Model Visualization
-
-```python
-from torch_rechub.utils.visualization import visualize_model
-
-# Generate and save the computation graph automatically
-visualize_model(model, save_path="din_architecture.png", dpi=300)
-```
-
----
-
-## 9. ONNX Export
-
-```python
-from torch_rechub.utils.onnx_export import ONNXExporter
-
-exporter = ONNXExporter(model, device="cpu")
-
-# Export DIN with dynamic batch and sequence lengths
-exporter.export("din.onnx", dynamic_batch=True)
-```
-
----
-
-## Complete Example
-
-```python
-import pandas as pd
-import os
-import torch
-
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
-from torch_rechub.models.ranking import DIN
-from torch_rechub.trainers import CTRTrainer
-from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
-
-
-def main():
-    torch.manual_seed(2022)
-    os.makedirs("./saved/din", exist_ok=True)
-
-    # 1. Load data
-    data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
-
-    # 2. Generate historical sequences automatically
-    train, val, test = generate_seq_feature(
-        data=data, user_col="user_id", item_col="item_id",
-        time_col='time', item_attribute_cols=["cate_id"]
-    )
-
-    n_users, n_items, n_cates = data["user_id"].max(), data["item_id"].max(), data["cate_id"].max()
-
-    # 3. Define features
-    features = [
-        SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)
-    ]
-    target_features = [
-        SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
-        SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0)
-    ]
-    history_features = [
-        SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8, pooling="concat", shared_with="target_item_id", padding_idx=0),
-        SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8, pooling="concat", shared_with="target_cate_id", padding_idx=0)
-    ]
-
-    # 4. Build data dictionaries and DataLoaders
-    train, val, test = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-    train_y, val_y, test_y = train.pop("label"), val.pop("label"), test.pop("label")
-
-    dg = DataGenerator(train, train_y)
-    train_dl, val_dl, test_dl = dg.generate_dataloader(
-        x_val=val, y_val=val_y, x_test=test, y_test=test_y, batch_size=4096
-    )
-
-    # 5. Build the DIN model
-    model = DIN(
-        features=features,
-        history_features=history_features,
-        target_features=target_features,
-        mlp_params={"dims": [256, 128]},
-        attention_mlp_params={"dims": [256, 128]}
-    )
-
-    # 6. Train and evaluate
-    ctr_trainer = CTRTrainer(
-        model,
-        optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
-        n_epoch=2, earlystop_patience=4, device="cpu", model_path="./saved/din/"
-    )
-    ctr_trainer.fit(train_dl, val_dl)
-
-    auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-    print(f'Test AUC: {auc:.4f}')
-
-if __name__ == '__main__':
-    main()
-```
+1. **Choose between `use_softmax=False` and `True`.**
+   As the paper explains, softmax normalization removes the difference in total attention weight between matching five past items strongly and matching only one. The recommended default is `use_softmax=False`. If large differences in history length make the summed inner products numerically unstable, try `use_softmax=True` and compare validation AUC.
+2. **Use in-batch negatives for faster experiments.**
+   Set `in_batch_neg=True, item_features=["target_item_id", "target_cate_id"]` in `CTRTrainer` and `in_batch_neg=True` in `generate_seq_feature` to form negative pairs using positives from the same batch.
+3. **Explore how interests change over time.**
+   When the order of actions matters, such as a shopper moving from building materials to furnishings during a renovation, compare [DIEN Interest Evolution](/tutorials/models/ranking/dien), which models interest changes recurrently, or [BST Transformer Ranking](/tutorials/models/ranking/bst).

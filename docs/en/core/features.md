@@ -1,85 +1,104 @@
 ---
-title: Feature definitions
-description: Define numeric, categorical and sequence inputs, including padding and shared embeddings.
+title: Feature Definitions
+description: Declaring dense, sparse, and sequence features in Torch-RecHub, initializing embeddings, and sharing weights across fields
 ---
 
-# Feature definitions
+# Feature Definitions
 
-Look at what one row contains. Age is a number, a city is a category, and a viewing history is a sequence of movie IDs. Describe them with `DenseFeature`, `SparseFeature` and `SequenceFeature`, respectively. Each feature's `name` must match its key in the input dictionary.
+A recommendation example often contains continuous values (such as price and historical click-through rate), categorical IDs (such as user, city, and category), and variable-length histories (such as a user's recent clicks). `torch_rechub.basic.features` provides three feature classes for these inputs. The model's `EmbeddingLayer` uses the declarations to construct embedding tables, look up vectors, and pool sequences with a padding mask.
 
-![How a numeric value, a category and a padded movie history enter the model](/img/diagrams/en/feature_types_flow.svg)
+![How numerical values, categories, and padded histories from one example enter a model](/img/diagrams/en/feature_types_flow.svg)
 
-## DenseFeature
+---
 
-Each row has one value for `age`, so its `embed_dim` is 1. For a column that already holds an eight-dimensional numeric vector, set `embed_dim=8`.
+## Feature classes and input conventions
+
+Each feature's `name` must match its key in the batch dictionary `x_dict`. Encode categories as integers and pad sequences to a fixed length before passing data to the model.
+
+| Feature class | Input data | Input tensor shape | Values and type | `EmbeddingLayer` output |
+| :--- | :--- | :--- | :--- | :--- |
+| `DenseFeature` | Continuous scalar or precomputed dense vector | `(B,)` or `(B, embed_dim)` | Real numbers convertible to `float32` | Casts to floating point and concatenates when `squeeze_dim=True`. No embedding lookup. |
+| `SparseFeature` | One categorical ID | `(B,)` | `int64` indices in `[0, vocab_size)` | Returns `(B, 1, embed_dim)` after lookup. |
+| `SequenceFeature` | Interaction history or multi-hot tags | `(B, seq_len)` | Padded integer indices in `[0, vocab_size)` | `mean` and `sum` return `(B, 1, embed_dim)`. `concat` preserves the time axis and returns `(B, 1, seq_len, embed_dim)`. |
+
+### 1. DenseFeature (continuous or dense features)
+
+Use this class for continuous numbers and precomputed fixed-length vectors that do not need an embedding lookup. Keep the default `embed_dim=1` for a scalar. For a `k`-dimensional vector, specify its width explicitly, for example `embed_dim=8` for eight statistics.
 
 ```python
 from torch_rechub.basic.features import DenseFeature
 
-# A numeric feature
-dense_feature = DenseFeature(name="age", embed_dim=1)
+age_fea = DenseFeature(name="age", embed_dim=1)
+stat_vec_fea = DenseFeature(name="user_stat_vec", embed_dim=8)
 ```
 
-## SparseFeature
+### 2. SparseFeature (categorical features)
 
-First map each city name to an integer in your vocabulary. The integer selects a row in an embedding table. The example below has 100 rows, accepts IDs from 0 to 99 and returns a 16-dimensional vector for each lookup.
+Use this class for single-valued categories. Each `SparseFeature` without `shared_with` has an `nn.Embedding` lookup table of shape `(vocab_size, embed_dim)`.
 
 ```python
 from torch_rechub.basic.features import SparseFeature
 
-# A categorical feature
-sparse_feature = SparseFeature(
+city_fea = SparseFeature(
     name="city",
-    vocab_size=100,  # Number of rows in the vocabulary
-    embed_dim=16,     # Width of each embedding vector
-    shared_with=None  # Set a feature name here to share its embedding table.
+    vocab_size=100,    # Vocabulary size; valid indices are 0 through 99.
+    embed_dim=16,      # Embedding dimension; None infers it from the vocabulary size.
+    padding_idx=0,     # Optional: index reserved for missing or out-of-vocabulary (OOV) values.
+    shared_with=None,  # Optional: reuse the specified root feature's embedding table.
 )
 ```
 
-If you omit `embed_dim`, the framework chooses a width based on the vocabulary size. Include a row in `vocab_size` for any reserved unknown-category ID.
+::: tip Automatic embedding dimensions and the upper bound on `vocab_size`
+- If you omit `embed_dim` (`embed_dim=None`), the framework calls `get_auto_embedding_dim(vocab_size)` to compute the dimension using the DCN paper's rule of thumb, $\lfloor 6 \times \text{vocab\_size}^{0.25} \rfloor$. Different vocabularies may yield different dimensions. When concatenating multiple sparse features within a branch, explicitly give them the same `embed_dim`.
+- If you encode categories with `LabelEncoder` and shift them all by `+ 1` to reserve index `0` for padding or OOV values, the largest category ID is `N`. Set `vocab_size` to **`N + 1`** (`data[col].max() + 1`) to keep all indices within the lookup table.
+:::
 
-## SequenceFeature
+### 3. SequenceFeature (variable-length sequences and multi-valued features)
 
-Several IDs in one example can look up vectors in the same table. Here, `user_history` contains the IDs of movies a user has watched. Each movie has a 32-dimensional vector. With `pooling="mean"`, the model averages the valid positions, so users can have different numbers of watched movies.
+Use a sequence feature for a user's interaction history (such as `hist_item_id`) or a multi-valued field (such as a movie's genres). As examples can have different numbers of entries, pad them to a fixed `seq_len` before passing them to the model.
 
 ```python
 from torch_rechub.basic.features import SequenceFeature
 
-# A sequence feature
-sequence_feature = SequenceFeature(
-    name="user_history",
-    vocab_size=10000,  # Number of rows in the vocabulary
-    embed_dim=32,       # Width of each embedding vector
-    pooling="mean",      # Pooling options: mean, sum, concat
-    padding_idx=0,       # Use 0 to pad the sequence.
+hist_fea = SequenceFeature(
+    name="hist_item_id",
+    vocab_size=10000,
+    embed_dim=32,
+    pooling="mean",    # Pooling mode: "mean" | "sum" | "concat"
+    shared_with=None,
+    padding_idx=0,     # Match the padding value used in preprocessing so pooling masks those positions.
 )
 ```
 
-Use `sum` to add the vectors at valid positions. If the next layer needs individual positions, as an attention layer does, use `concat` to keep the sequence dimension.
+**Choosing a `pooling` mode**
+- `"mean"` (default) uses `InputMask` to mask positions equal to `padding_idx` and averages the remaining vectors. An all-padding sequence returns a zero vector. This is common in two-tower models such as `DSSM` and `YouTubeDNN`.
+- `"sum"` masks padding, then sums the vectors at valid positions.
+- `"concat"` keeps the full sequence so that a target-attention module or sequence encoder can read individual positions. **Sequence models such as `DIN`, `DIEN`, `BST`, `MIND`, and `ComiRec` require `"concat"`.**
 
-## Model inputs
+::: warning Set `padding_idx` on `SequenceFeature`
+If you pad histories with `0`, **set `padding_idx=0` explicitly**. With the default `padding_idx=None`, `InputMask` masks only values equal to `-1`. Padding values of `0` would be averaged as real items and distort the user's interest representation.
+:::
 
-Encode category strings as integers and pad histories in the same batch to a common length before passing them to the model.
+---
 
-| Feature | Typical shape | Values |
-| --- | --- | --- |
-| `DenseFeature` | `(batch_size,)` or `(batch_size, embed_dim)` | Values convertible to floating point |
-| `SparseFeature` | `(batch_size,)` | Integer indices in `[0, vocab_size)` |
-| `SequenceFeature` | `(batch_size, seq_len)` | Integer indices, padded to the same length |
+## Initializing embeddings and loading pretrained vectors
 
-If you pad histories with `0`, set `padding_idx=0` on the history feature. Otherwise `InputMask` checks for `-1` by default, so the zero-padded positions count toward the mean.
+`SparseFeature` and `SequenceFeature` initialize their embedding tables from a narrow normal distribution using `RandomNormal(mean=0.0, std=0.0001)`. Use `torch_rechub.basic.initializers` to change the initialization or supply pretrained representations such as multimodal or LLM item vectors:
 
-## Initialize an embedding table
-
-The default initializer is `RandomNormal(0, 0.0001)`. You can pass `RandomUniform()`, `XavierNormal()` or `XavierUniform()` as the `initializer`. If you already have item vectors, load them with `Pretrained`. Row `i` in the matrix must correspond to item `i` in your vocabulary.
+| Initializer | Parameters and defaults | Behavior |
+| :--- | :--- | :--- |
+| `RandomNormal` | `(mean=0.0, std=1.0)` | Samples from a normal distribution and zeros the `padding_idx` row if specified. |
+| `RandomUniform` | `(minval=0.0, maxval=1.0)` | Samples from a uniform distribution and zeros the `padding_idx` row. |
+| `XavierNormal` | `(gain=1.0)` | Applies Glorot normal initialization and zeros the `padding_idx` row. |
+| `XavierUniform` | `(gain=1.0)` | Applies Glorot uniform initialization and zeros the `padding_idx` row. |
+| `Pretrained` | `(embedding_weight, freeze=True)` | Copies weights from a two-dimensional tensor or array of shape `(vocab_size, embed_dim)`. `freeze=True` freezes them, and `freeze=False` fine-tunes them on the downstream task. |
 
 ```python
 import torch
-
 from torch_rechub.basic.features import SparseFeature
-from torch_rechub.basic.initializers import XavierUniform, Pretrained
+from torch_rechub.basic.initializers import Pretrained, XavierUniform
 
-random_feature = SparseFeature(
+item_fea = SparseFeature(
     name="item_id",
     vocab_size=1000,
     embed_dim=32,
@@ -87,62 +106,74 @@ random_feature = SparseFeature(
     initializer=XavierUniform(gain=1.0),
 )
 
-weights = torch.randn(1000, 32)
-pretrained_feature = SparseFeature(
+# Row i of the pretrained matrix must correspond to the item encoded as i. If 0 denotes padding, zero weights[0] beforehand.
+pretrained_weights = torch.randn(1000, 32)
+pretrained_weights[0].zero_()
+
+pretrained_item_fea = SparseFeature(
     name="pretrained_item_id",
     vocab_size=1000,
     embed_dim=32,
     padding_idx=0,
-    initializer=Pretrained(weights, freeze=False),
+    initializer=Pretrained(pretrained_weights, freeze=False),
 )
 ```
 
-Here `weights` has 1,000 rows and 32 columns, matching `vocab_size` and `embed_dim`. Pass `freeze=False` to fine-tune the vectors, or keep the default `freeze=True` to hold them fixed. The built-in random initializers zero the padding row. With pretrained embeddings, that row starts with the values in your matrix.
+---
 
-## Give independent models their own weights {#feature-instances-and-embedding-ownership}
+## Sharing an embedding table across fields (`shared_with`)
 
-Two models can both have a feature named `city`. What matters is which Python object each model receives. A `SparseFeature` or `SequenceFeature` stores the embedding table the first time it creates one. Both layers below receive the same `features[0]` object, so updating the city vectors in one layer also changes what the other layer looks up.
+A candidate `movie_id` and a user's click history `hist_movie_id` use the same movie ID space. Set `shared_with="movie_id"` to share a single `nn.Embedding` table. This reduces the parameter count and gives each movie the same vector in the history and the candidate set:
+
+```python
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.basic.layers import EmbeddingLayer
+
+# Root feature (shared_with=None): creates and owns the table in EmbeddingLayer.embed_dict.
+target_item = SparseFeature("movie_id", vocab_size=5000, embed_dim=16, padding_idx=0)
+
+# Referring feature: point shared_with to the root feature's name to reuse its table on lookup.
+hist_item = SequenceFeature(
+    "hist_movie_id",
+    vocab_size=5000,
+    embed_dim=16,
+    pooling="mean",
+    shared_with="movie_id",
+    padding_idx=0,
+)
+
+embedding_layer = EmbeddingLayer([target_item, hist_item])
+```
+
+**Three rules for `shared_with`**
+1. **Use the same vocabulary.** All fields sharing a table must use the same mapping from raw IDs to indices.
+2. **Include the root feature.** `EmbeddingLayer` registers only features with `shared_with=None` in `embed_dict`. If several fields share a table (for example, the positive and sampled negative sequences in `DIEN`), each field's `shared_with` **must point directly to the root name** such as `"target_item_id"`. A sequence feature that itself sets `shared_with` cannot serve as an intermediate reference.
+3. **Set `padding_idx` in both places.** On the root `SparseFeature`, `padding_idx=0` fixes row 0 of `nn.Embedding` at zero and excludes it from gradient updates. On the `SequenceFeature`, `padding_idx=0` tells `InputMask` to skip padding during pooling or attention. Use the same index in both places.
+
+---
+
+## Isolating feature instances when comparing models {#feature-instances-and-embedding-ownership}
+
+The first time `get_embedding_layer()` is called on a `SparseFeature` or `SequenceFeature`, the feature caches the new `nn.Embedding` instance in `self.embed`.
+
+::: warning Avoid accidentally sharing weights between models
+When comparing models in one script (for example, training `WideDeep` followed by `DeepFM`), **give each model its own `Feature` instances**. `features.copy()` only copies the outer list. Reusing the objects inside it gives the second model the first model's trained embeddings and compromises the comparison.
+:::
+
+Define a **feature factory** that creates fresh `Feature` objects for each model:
 
 ```python
 from torch_rechub.basic.features import SparseFeature
 from torch_rechub.basic.layers import EmbeddingLayer
 
-features = [SparseFeature(name="city", vocab_size=100, embed_dim=16)]
+def build_sparse_features():
+    return [
+        SparseFeature(name="city", vocab_size=100, embed_dim=16),
+        SparseFeature(name="cate_id", vocab_size=50, embed_dim=16),
+    ]
 
-embedding_a = EmbeddingLayer(features)
-embedding_b = EmbeddingLayer(features)
-
-assert embedding_a.embed_dict["city"] is embedding_b.embed_dict["city"]
+# Each model has an independently initialized embedding table.
+emb_model_a = EmbeddingLayer(build_sparse_features())
+emb_model_b = EmbeddingLayer(build_sparse_features())
+assert emb_model_a.embed_dict["city"] is not emb_model_b.embed_dict["city"]
 ```
-
-To compare models independently, call `build_features()` each time you create a model. The features have the same name but each gets its own table.
-
-```python
-def build_features():
-    return [SparseFeature(name="city", vocab_size=100, embed_dim=16)]
-
-embedding_a = EmbeddingLayer(build_features())
-embedding_b = EmbeddingLayer(build_features())
-
-assert embedding_a.embed_dict["city"] is not embedding_b.embed_dict["city"]
-```
-
-`features.copy()` copies the outer list. Both lists still contain the same `city` feature object.
-
-## Share a movie embedding between candidates and histories
-
-The same movie can be today's candidate or part of the user's history. Suppose `M42` has ID `3` during training. At prediction time, reuse that vocabulary and map new movies to `0`. In the example below, `movie_id` owns the table and `hist_movie_id` uses it via `shared_with="movie_id"`. ID `3` retrieves the same vector in either field.
-
-```python
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
-from torch_rechub.basic.layers import EmbeddingLayer
-
-item = SparseFeature("movie_id", vocab_size=100, embed_dim=16, padding_idx=0)
-history = SequenceFeature("hist_movie_id", vocab_size=100, embed_dim=16,
-                          pooling="mean", shared_with="movie_id", padding_idx=0)
-embedding = EmbeddingLayer([item, history])
-```
-
-The two `padding_idx=0` settings do different jobs. On `item`, the setting reserves row 0 in the shared table. On `history`, it tells pooling which positions to skip. For `[3, 0, 0]`, only movie `3` contributes to the mean. Other fields can use `0` as a real category if their own encoding calls for it.
-
-When creating the `EmbeddingLayer`, include both the feature that owns the table and the one that refers to it. Sparse embeddings that the layer concatenates must have the same width.

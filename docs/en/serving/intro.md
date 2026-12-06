@@ -1,69 +1,78 @@
 ---
-title: Serving trained models
-description: Prepare a ranker or a two-tower retrieval model for serving
+title: Production deployment
+description: An overview of offline indexing, online two-tower ANN retrieval, and ONNX ranking in Torch-RecHub
 ---
 
-# Serving trained models
+# Production deployment
 
-DeepFM scores a user–item pair. To serve it, keep its feature vocabularies and normalization parameters alongside its weights. DSSM retrieves candidates from a catalog. Compute the item vectors ahead of time, then save the search index together with the item IDs in the same order.
+How you serve a trained recommendation model depends on its stage in the pipeline.
+- **Candidate retrieval (matching).** Build the item index offline and query it online with the user tower. A scheduled job runs the item tower over the entire catalog and saves the index and an ordered list of item IDs. For each request, the service runs the user tower once and queries the ANN index to retrieve candidate IDs in milliseconds.
+- **CTR prediction and ranking (ranking / MTL).** Assemble features online and score the candidates in a batch with ONNX Runtime. Reuse the categorical vocabularies and scaling parameters fitted during training, batch the user and candidate features together, and run the exported ONNX model, optionally quantized, to obtain all ranking scores in one call.
 
-You can try both tasks locally. Compare the PyTorch and ONNX scores for one record, or use a user vector to retrieve movie IDs. [Make a prediction with a trained model](/serving/demo)
+![Deployment pipeline: build the item index offline, retrieve candidates online using the user vector, and score them with the ranking model](/img/diagrams/en/serving_pipeline.svg)
 
-## How a recommendation request is served
+---
 
-![Build the item index offline, then retrieve and rank candidates for a user request](/img/diagrams/en/serving_pipeline.svg)
+## Deployment artifacts
 
-## Quick start
+Version the model and preprocessing metadata together so that training and serving encode features identically.
 
-### 1. Export to ONNX
+| Stage | Artifacts to save together | How they are used |
+| :--- | :--- | :--- |
+| **Ranking / multi-task learning** | `model.onnx` (FP32 / INT8 / FP16), categorical vocabularies (`vocabs`), and numeric scaler (`scaler`) | Encode incoming features and compute click or conversion probabilities with ONNX Runtime. |
+| **Two-tower retrieval** | `user_tower.onnx`, the offline vector index (e.g., `item.index`), the ordered item ID map (`item_ids.npy`), and the user-side vocabularies | Run `user_tower.onnx` online, query the index with the user vector, and map the returned row numbers to business `item_id` values. |
 
-A ranking model can be exported in one piece. For two-tower retrieval, export the towers separately so an offline job can use the item tower to build the index and each new request only needs the user tower. Here, `ctr_trainer` and `match_trainer` refer to the trainers from the completed examples. [Export options](/serving/onnx)
+---
+
+## Deploy in three steps
+
+### 1. Export an ONNX graph
+
+The built-in trainers provide an `.export_onnx()` interface. The exporter inspects the feature signature and wraps a `{feature_name: Tensor}` input dictionary as positional tensor inputs for ONNX. See [ONNX export and quantization](/serving/onnx) for configuration details.
 
 ```python
-# Continue with the ranking trainer that holds the best validation weights.
-ctr_trainer.export_onnx("model_fp32.onnx")
+# 1. Export a ranking or multi-task model with a dynamic batch size
+ctr_trainer.export_onnx("deepfm_fp32.onnx")
 
-# Export each tower separately.
-# Use the matching trainer from the completed retrieval example.
+# 2. Export the user and item towers of a retrieval model separately
 match_trainer.export_onnx("user_tower.onnx", mode="user")
 match_trainer.export_onnx("item_tower.onnx", mode="item")
 ```
 
-### 2. Quantize the model
+### 2. Quantize for the target hardware
 
-Keep the original FP32 file. Try INT8 for a CPU or FP16 for a GPU that supports half precision. Compare scores and latency against FP32 on the same real inputs before choosing a model to serve.
+Keep the original `FP32` model as a baseline. To reduce model size and inference latency, choose dynamic `INT8` for CPU serving or `FP16` for GPU serving.
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-# Dynamic INT8 quantization for CPU inference
-quantize_model("model_fp32.onnx", "model_int8.onnx", mode="int8")
+# Dynamic INT8 weight quantization for CPU inference
+quantize_model("deepfm_fp32.onnx", "deepfm_int8.onnx", mode="int8")
 
-# FP16 conversion for a GPU with half-precision support
-quantize_model("model_fp32.onnx", "model_fp16.onnx", mode="fp16")
+# FP16 conversion for GPUs with half-precision acceleration
+quantize_model("deepfm_fp32.onnx", "deepfm_fp16.onnx", mode="fp16")
 ```
 
-### 3. Search an item index
+### 3. Build and query the ANN index
 
-Build a Faiss index from item vectors, then query it for the top 10 candidates for each user vector. The returned `ids` are row numbers. Look them up in the item ID table you saved when building the index. [Vector indexes](/serving/vector_index)
-
-```bash
-pip install "torch-rechub[faiss]"
-```
+The context managers returned by `torch_rechub.serving.builder_factory` let you switch between **Faiss**, **Annoy**, and **Milvus** while keeping the same retrieval code. See [vector indexing](/serving/vector_index).
 
 ```python
 from torch_rechub.serving import builder_factory
 
-# Build a Faiss index.
-builder = builder_factory("faiss", index_type="HNSW", metric="IP")
+builder = builder_factory("faiss", index_type="HNSW", metric="IP", m=32, efSearch=64)
 
 with builder.from_embeddings(item_embeddings) as indexer:
-    ids, scores = indexer.query(user_embeddings, top_k=10)
-    indexer.save("item.index")
+    row_ids, scores = indexer.query(user_embeddings, top_k=20)
+    indexer.save("item_hnsw.index")
 ```
 
-## Connect the model to your service
+---
 
-When a ranking request arrives, transform the candidate features using the saved training vocabularies and normalization parameters. Pass them to ONNX Runtime and return the candidates in score order.
+## Verify scores and retrieval before deployment
 
-For retrieval, run the item tower when updating the catalog offline. Write the index and its ordered ID table together. At request time, run the user tower once, query the index and return the candidate IDs. Torch-RecHub provides the export and search interfaces. Your application handles incoming requests.
+Run two end-to-end checks locally before putting the model behind a production gateway.
+1. Score the same held-out example in PyTorch evaluation mode and ONNX Runtime. Check that the scores agree within floating-point tolerance (e.g., `rtol=1e-4`). For INT8/FP16, also check AUC and LogLoss on the full validation set for significant degradation.
+2. Query the two-tower index for one user. Check that converting the returned row numbers with `item_ids.npy` identifies the intended business items.
+
+For complete runnable examples, see [Verify inference and retrieval end to end](/serving/demo).

@@ -5,6 +5,8 @@ description: Use the linear and deep branches of WideDeep on Criteo’s continuo
 
 # Wide&Deep Tutorial
 
+The [tabular ranking tutorial](/tutorials/ctr#_1-tabular-ranking-compare-deepfm-widedeep-and-dcn) now compares WideDeep, DeepFM, and DCN on the same Criteo split. See the [WideDeep model reference](/models/ranking#_1-widedeep) for feature dimensions.
+
 ## 1. Model Overview and Use Cases
 
 WideDeep computes two scores for each ad impression. This Criteo example sends continuous fields to a linear layer and categorical embeddings to a multilayer network. It combines both scores to get a click probability.

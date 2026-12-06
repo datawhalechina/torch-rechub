@@ -1,67 +1,85 @@
 ---
-title: Model catalog
-description: Choose a Torch-RecHub model for your recommendation task
+title: Model Library
+description: A guide to more than 30 Torch-RecHub recommendation models, how to choose among them, and how to train them with a common interface
 ---
 
-# Model catalog
+# Model Library
 
-Look at a single example from your logs. What is known at prediction time, and what are you trying to predict? For a movie recommender, the choice might look like this.
+Torch-RecHub implements **34** classic and recent recommendation models. All use `torch.nn.Module` and accept inputs as `{feature_name: Tensor}`. The library covers four parts of a production recommender system: **candidate retrieval, CTR prediction and ranking, multi-task learning, and sequential and generative recommendation**.
 
-| Question | Data you need | Where to start |
-| --- | --- | --- |
-| Which few hundred movies should enter the candidate set? | Movies a user has watched and a catalog of candidate movies | [Retrieval models](/models/matching). DSSM computes separate vectors for users and movies and retrieves candidates by similarity. |
-| Which candidate movie should appear first? | User, movie, context and click label for each impression | [Ranking models](/models/ranking). DeepFM gives each impression a score that can be used to order the candidates. |
-| Will the user click? If they do, will they pay? | Click and conversion labels for the same impression | [Multi-task models](/models/mtl). SharedBottom produces one prediction per target. ESMM also models the relationship between a click and a subsequent conversion. |
-| Which movie is the user likely to watch next? | Each user’s viewing history in chronological order | [Generative recommendation models](/models/generative). HSTU scores movies from the history. TIGER generates the semantic ID of the next movie one token at a time. |
+---
+
+## Models by task
+
+| Task | Model family | Built-in models | Modeling approach | Trainer |
+| :--- | :--- | :--- | :--- | :--- |
+| **[Candidate retrieval](/models/matching)** | Two-tower models and sampling-bias correction | `DSSM`, `FaceBookDSSM`, `YoutubeDNN`, `YoutubeSBC` | Independent user and item representations, pairwise or listwise training, and popularity correction for in-batch sampling | `MatchTrainer` |
+| | Multi-interest retrieval and dynamic routing | `MIND`, `ComiRec-DR`, `ComiRec-SA`, `SINE` | Capsule routing, multi-head self-attention, or sparse concept prototypes to extract multiple interest vectors | `MatchTrainer` |
+| | Session-based and sequential retrieval | `GRU4Rec`, `NARM`, `STAMP`, `SASRec` | GRUs, short- and long-term memory prioritization, or causal self-attention to represent the next item in a sequence | `MatchTrainer` |
+| **[Ranking / CTR](/models/ranking)** | Explicit and implicit feature interactions | `WideDeep`, `DeepFM`, `AFM`, `DeepFFM`, `FatDeepFFM`, `FiBiNet`, `DCN`, `DCNv2`, `EDCN`, `AutoInt` | Second-order inner products or bilinear interactions, SENET field weighting, higher-order polynomial cross networks, and multi-head self-attention | `CTRTrainer` |
+| | Ranking with user behavior sequences | `DIN`, `DIEN`, `BST` | Candidate-conditioned target attention, interest evolution with AUGRU, and Transformers | `CTRTrainer` |
+| **[Multi-task learning](/models/mtl)** | Hard sharing and gated experts | `SharedBottom`, `MMOE`, `PLE` | A shared bottom, multi-gate mixtures of experts, or progressive extraction of task-specific and shared representations (CGC) | `MTLTrainer` |
+| | Dependencies across conversion stages | `ESMM`, `AITM` | Model CTCVR as a product of probabilities over all impressions to address sample selection bias, or use adaptive attention to transfer information between conversion stages | `MTLTrainer` |
+| **[Generative recommendation](/models/generative)** | Large-scale discriminative sequence models | `HSTUModel`, `HLLMModel` | Hierarchical sequential transduction units with relative position and time biases, or frozen LLM text embeddings and a causal Transformer | `SeqTrainer` |
+| | Generating discrete semantic IDs | `RQVAEModel`, `TIGERModel` | Multi-stage residual vector quantization (RQ-VAE) learns discrete semantic codebooks. T5 generates codes using trie-constrained beam search. | `RQVAETrainer` / custom script |
+
+---
 
 ## Choosing a model
 
-DeepFM is a useful first ranking model. Once you have chronological user histories, try DIN to see how the candidate movie affects the weight of each past interaction. For retrieval, start with DSSM to go from training to vector search. Try MIND if you want a user’s interests in, say, thrillers and animation to retrieve different candidates.
+For production work and recommendation competitions, start with a lightweight baseline you can train and evaluate, then introduce a more complex architecture when your data shows a gain.
 
-For multi-task learning, check which labels are available for each impression. A click label alone is enough for single-task ranking. With conversion labels as well, you can compare the AUC of both tasks on the same validation set. For next-item prediction, interaction sequences suffice for HSTU. HLLM additionally needs movie text embeddings, while TIGER needs a semantic ID for each movie.
+1. **Candidate retrieval**
+   - Start with **`DSSM`** to train a two-tower model, export item embeddings offline, and query a Faiss or Annoy index.
+   - If the order of interactions matters, compare **`SASRec`** and **`GRU4Rec`**. If users have interests across categories, such as electronics and baby products, try **`MIND`**, **`ComiRec`**, or **`SINE`** to capture multiple interests.
+2. **Ranking and CTR prediction**
+   - For tabular or contextual features, start with **`DeepFM`**. Compare **`DCNv2`** or **`FiBiNet`** to measure the gain from explicit higher-order interactions.
+   - When you add click histories, try **`DIN`** first for its low inference latency. Then evaluate **`DIEN`** with auxiliary sequence supervision, or **`BST`**.
+3. **Joint prediction of multiple outcomes**
+   - Use **`SharedBottom`** and **`MMOE`** as baselines for related objectives such as CTR and CVR. If one task improves at the expense of another, try **`PLE`** with `MTLTrainer`'s `uwl` adaptive task weighting. For a strict impression → click → conversion funnel, compare **`ESMM`** and **`AITM`**.
+4. **Sequential and generative recommendation**
+   - Train **`HSTUModel`** on timestamped interaction sequences. If you also have descriptive item titles or summaries, try the two-stage **`HLLMModel`**. For generative retrieval, quantize item representations into semantic IDs with **`RQVAEModel`**, then train **`TIGERModel`**.
 
-## Usage examples
+---
 
-Ranking and retrieval use similar training calls. The main difference is how you prepare a batch. These snippets are independent. The [ranking quick start](/guide/quick_start) and [retrieval tutorial](/tutorials/retrieval) define their features and data loaders.
+## Common model interface
+
+Torch-RecHub models follow the same three steps across architectures: **declare the features, instantiate the model, and pass it to the corresponding trainer**.
 
 ```python
-# Ranking example
+# 1. Ranking model
 from torch_rechub.models.ranking import DeepFM
 from torch_rechub.trainers import CTRTrainer
 
-# Create the model
-model = DeepFM(deep_features=deep_features, fm_features=fm_features, mlp_params={"dims": [256, 128], "dropout": 0.2})
+rank_model = DeepFM(
+    deep_features=deep_features,
+    fm_features=fm_features,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
+)
+ctr_trainer = CTRTrainer(rank_model, optimizer_params={"lr": 1e-3}, device="cuda:0")
+ctr_trainer.fit(train_dl, val_dl)
 
-# Create the trainer
-trainer = CTRTrainer(model, optimizer_params={"lr": 0.001}, device="cpu")
-
-# Train the model
-trainer.fit(train_dataloader, val_dataloader)
-
-# Retrieval example
+# 2. Two-tower retrieval model
 from torch_rechub.models.matching import DSSM
 from torch_rechub.trainers import MatchTrainer
 
-# Create the model
-model = DSSM(user_features=user_features, item_features=item_features, temperature=1.0,
-             user_params={"dims": [256, 128, 64]}, item_params={"dims": [256, 128, 64]})
-
-# Create the trainer
-trainer = MatchTrainer(model, mode=0, device="cpu")
-
-# Train the model
-trainer.fit(train_dataloader)
+match_model = DSSM(
+    user_features=user_features,
+    item_features=item_features,
+    user_params={"dims": [256, 128, 64]},
+    item_params={"dims": [256, 128, 64]},
+)
+match_trainer = MatchTrainer(match_model, mode=0, device="cuda:0")
+match_trainer.fit(train_dl)
 ```
 
-## Model papers
+---
 
-* **Ranking** [DeepFM](https://arxiv.org/abs/1703.04247), [Wide&Deep](https://arxiv.org/abs/1606.07792), [DCN](https://arxiv.org/abs/1708.05123), [DCNv2](https://arxiv.org/abs/2008.13535), [DIN](https://arxiv.org/abs/1706.06978), [DIEN](https://arxiv.org/abs/1809.03672), [BST](https://arxiv.org/abs/1905.06874), [AFM](https://arxiv.org/abs/1708.04617), [AutoInt](https://arxiv.org/abs/1810.11921), [FiBiNET](https://doi.org/10.1145/3298689.3347043), [FAT-DeepFFM](https://arxiv.org/abs/1905.06336), [EDCN](https://dlp-kdd.github.io/assets/pdf/DLP-KDD_2021_paper_12.pdf).
-* **Retrieval** [DSSM](https://posenhuang.github.io/papers/cikm2013_DSSM_fullversion.pdf), [YouTubeDNN](https://dl.acm.org/doi/10.1145/2959100.2959190), [YouTubeSBC](https://doi.org/10.1145/3298689.3346996), [MIND](https://arxiv.org/abs/1904.08030), [SINE](https://arxiv.org/abs/2102.09267), [GRU4Rec](https://arxiv.org/abs/1511.06939), [SASRec](https://arxiv.org/abs/1808.09781), [NARM](https://arxiv.org/abs/1711.04725), [STAMP](https://doi.org/10.1145/3219819.3219950), [ComiRec](https://arxiv.org/abs/2005.09347).
-* **Multi-task learning** [ESMM](https://arxiv.org/abs/1804.07931), [MMoE](https://dl.acm.org/doi/10.1145/3219819.3220007), [PLE](https://dl.acm.org/doi/10.1145/3383313.3412236), [AITM](https://arxiv.org/abs/2105.08489).
-* **Sequential and generative recommendation** [HSTU](https://arxiv.org/abs/2402.17152), [HLLM](https://arxiv.org/abs/2409.12740), [TIGER](https://arxiv.org/abs/2305.05065).
+## Original papers
 
-DeepFFM is the baseline described in the FAT-DeepFFM paper.
+- **Candidate retrieval:** [DSSM (CIKM'13)](https://posenhuang.github.io/papers/cikm2013_DSSM_fullversion.pdf) · [YouTubeDNN (RecSys'16)](https://dl.acm.org/doi/10.1145/2959100.2959190) · [YouTubeSBC (RecSys'19)](https://doi.org/10.1145/3298689.3346996) · [MIND (CIKM'19)](https://arxiv.org/abs/1904.08030) · [ComiRec (KDD'20)](https://arxiv.org/abs/2005.09347) · [SINE (WSDM'21)](https://arxiv.org/abs/2102.09267) · [GRU4Rec (ICLR'16)](https://arxiv.org/abs/1511.06939) · [NARM (CIKM'17)](https://arxiv.org/abs/1711.04725) · [STAMP (KDD'18)](https://doi.org/10.1145/3219819.3219950) · [SASRec (ICDM'18)](https://arxiv.org/abs/1808.09781)
+- **CTR prediction and ranking:** [Wide&Deep (DLRS'16)](https://arxiv.org/abs/1606.07792) · [DeepFM (IJCAI'17)](https://arxiv.org/abs/1703.04247) · [AFM (IJCAI'17)](https://arxiv.org/abs/1708.04617) · [DCN (ADKDD'17)](https://arxiv.org/abs/1708.05123) · [DCNv2 (WWW'21)](https://arxiv.org/abs/2008.13535) · [EDCN (CIKM'21)](https://dlp-kdd.github.io/assets/pdf/DLP-KDD_2021_paper_12.pdf) · [FiBiNET (RecSys'19)](https://doi.org/10.1145/3298689.3347043) · [FAT-DeepFFM (arXiv'19)](https://arxiv.org/abs/1905.06336) · [AutoInt (CIKM'19)](https://arxiv.org/abs/1810.11921) · [DIN (KDD'18)](https://arxiv.org/abs/1706.06978) · [DIEN (AAAI'19)](https://arxiv.org/abs/1809.03672) · [BST (DLP-KDD'19)](https://arxiv.org/abs/1905.06874)
+- **Multi-task learning:** [ESMM (SIGIR'18)](https://arxiv.org/abs/1804.07931) · [MMoE (KDD'18)](https://dl.acm.org/doi/10.1145/3219819.3220007) · [PLE (RecSys'20)](https://dl.acm.org/doi/10.1145/3383313.3412236) · [AITM (KDD'21)](https://arxiv.org/abs/2105.08489)
+- **Generative recommendation:** [TIGER (NeurIPS'23)](https://arxiv.org/abs/2305.05065) · [HSTU (ICML'24)](https://arxiv.org/abs/2402.17152) · [HLLM (arXiv'24)](https://arxiv.org/abs/2409.12740)
 
-## Contributing a model
-
-To contribute a model, follow the coding and documentation conventions in the [contribution guide](/community/contributing).
+To contribute a model, follow the interface conventions and unit test guidelines in the [contribution guide](/community/contributing).

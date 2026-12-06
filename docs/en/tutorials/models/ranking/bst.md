@@ -1,240 +1,113 @@
 ---
-title: BST Tutorial
-description: Append a candidate item to a user's history and predict a click with BST
+title: BST Transformer Ranking
+description: Build behavior sequences on Amazon Electronics, configure positional encodings and attention heads, and train BST
 ---
 
-# BST Tutorial
+# BST Transformer Ranking
 
-## 1. Model Overview and Use Cases
+**BST (Behavior Sequence Transformer)** applies self-attention to CTR prediction. DIEN processes a sequence step by step with GRU/AUGRU. BST appends the candidate item to the user's history to form a sequence of length `T + 1`, adds positional encodings, and applies a multi-layer `TransformerEncoder`. It can model higher-order co-occurrences between any pair of behaviors and between a past behavior and the candidate in parallel.
 
-BST appends the candidate item to the user's browsing history and passes the combined sequence through a Transformer. The last position then represents the candidate in the context of that history. The model combines this information with user features to score the click.
-
-**Paper**: [Behavior Sequence Transformer for E-commerce Recommendation in Alibaba](https://arxiv.org/pdf/1905.06874)
-
-### Model Architecture
-
-For example, with three history positions the candidate occupies position four. The Transformer can attend across these positions while ignoring padding in the history.
+**Paper:** [Behavior Sequence Transformer for E-commerce Recommendation in Alibaba (DLP-KDD 2019)](https://arxiv.org/abs/1905.06874)
 
 ---
 
-## 2. Data Preparation and Preprocessing
+## 1. Dimensions and Sequence Length
 
-BST uses the same data preparation workflow as DIN/DIEN, based on the Amazon Electronics dataset.
+At each time step, `BST` concatenates all historical item attributes, such as item ID and category ID, along the feature dimension to form one vector.
+
+1. **Match the total history and candidate dimensions.** `sum(f.embed_dim for f in history_features)` **must equal** `sum(f.embed_dim for f in target_features)` (denoted `D_item`) so that the candidate can be appended to the history.
+2. **Choose a compatible number of attention heads.** The per-step width `D_item` **must be divisible by `nhead`**. For example, an 8-dimensional `item_id` and an 8-dimensional `cate_id` give `16` dimensions, allowing `1`, `2`, `4`, `8`, or `16` heads.
+3. **Set the positional encoding limit (`max_seq_len`).** Appending the candidate adds one position, so the Transformer receives a sequence of length `T + 1`. If `generate_seq_feature` uses `max_len=50`, **set `max_seq_len` to at least `51`**.
+
+---
+
+## 2. End-to-End Training
+
+Run the complete example from the **repository root**:
 
 ```python
+import os
 import pandas as pd
 import torch
 
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.ranking import BST
+from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
 
-data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+torch.manual_seed(2022)
+save_dir = "./saved/bst_amazon"
+os.makedirs(save_dir, exist_ok=True)
 
-train, val, test = generate_seq_feature(
-    data=data, user_col="user_id", item_col="item_id",
-    time_col="time", item_attribute_cols=["cate_id"]
+# 1. Load the Amazon Electronics sample and build histories with max_len=50
+max_hist_len = 50
+data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+train_df, val_df, test_df = generate_seq_feature(
+    data=data,
+    user_col="user_id",
+    item_col="item_id",
+    time_col="time",
+    item_attribute_cols=["cate_id"],
+    max_len=max_hist_len,
 )
 
-n_users = data["user_id"].max()
-n_items = data["item_id"].max()
-n_cates = data["cate_id"].max()
+n_users = int(data["user_id"].max())
+n_items = int(data["item_id"].max())
+n_cates = int(data["cate_id"].max())
 
-# features contains only user-profile/context features; history and target features are paired separately
+# 2. Declare features. D_item = 8 + 8 = 16, matches the total target_features dimension, and is divisible by nhead=4.
 features = [
-    SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)
+    SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8),
 ]
 target_features = [
-    SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8),
-    SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8)
+    SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
+    SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
 ]
 history_features = [
     SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8,
-                    pooling="concat", shared_with="target_item_id"),
+                    pooling="concat", shared_with="target_item_id", padding_idx=0),
     SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8,
-                    pooling="concat", shared_with="target_cate_id")
+                    pooling="concat", shared_with="target_cate_id", padding_idx=0),
 ]
 
-# DataLoader
-train_dict, val_dict, test_dict = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-train_y = train_dict.pop("label")
-val_y = val_dict.pop("label")
-test_y = test_dict.pop("label")
+# 3. Prepare the DataLoaders
+train_x, val_x, test_x = df_to_dict(train_df), df_to_dict(val_df), df_to_dict(test_df)
+train_y, val_y, test_y = train_x.pop("label"), val_x.pop("label"), test_x.pop("label")
 
-dg = DataGenerator(train_dict, train_y)
+dg = DataGenerator(train_x, train_y)
 train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=val_dict, y_val=val_y, x_test=test_dict, y_test=test_y, batch_size=4096
+    x_val=val_x, y_val=val_y, x_test=test_x, y_test=test_y, batch_size=512
 )
-```
 
----
-
-## 3. Model Configuration and Parameter Reference
-
-### 3.1 Create the Model
-
-```python
-from torch_rechub.models.ranking import BST
-
+# 4. Build BST. The FFN uses LeakyReLU as in the paper, and all-zero padding key positions are masked automatically.
 model = BST(
     features=features,
     history_features=history_features,
     target_features=target_features,
-    mlp_params={"dims": [256, 128]},
-    nhead=8,         # Number of attention heads; embed_dim must be divisible by it
-    dropout=0.2,     # Dropout inside the Transformer
-    num_layers=1     # Number of Transformer Encoder layers
+    mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    nhead=4,
+    dropout=0.2,
+    num_layers=1,                    # One or two layers usually provide a good cost-performance trade-off for short e-commerce sequences
+    max_seq_len=max_hist_len + 1,    # 50 history positions + one target position = 51
 )
-```
 
-### 3.2 Parameter Details
-
-| Parameter | Type | Description | Suggested Value |
-|------|------|------|--------|
-| `features` | `list[Feature]` | User-profile and context features, excluding history and target features | |
-| `history_features` | `list[Feature]` | Historical behavior sequences (`pooling="concat"`) | |
-| `target_features` | `list[Feature]` | Current candidate-item features; the sum of their `embed_dim` values must equal that of the history features | |
-| `mlp_params` | `dict` | Hidden widths and other settings for the top prediction network. The Transformer's feed-forward layers use LeakyReLU. | `{"dims": [256, 128]}` |
-| `nhead` | `int` | Number of Transformer attention heads | 4 or 8 |
-| `dropout` | `float` | Dropout inside the Transformer | 0.1–0.3 |
-| `num_layers` | `int` | Number of Transformer Encoder layers | 1–3 |
-
-> **Note**: The Transformer's actual dimension is the sum of `embed_dim` across all history features. In this example it is `8 + 8 = 16`, so `nhead=8` is valid. This sum must be divisible by `nhead` and must equal the total dimension of the target features.
-
----
-
-## 4. Training Process and Code Example
-
-```python
-import os
-from torch_rechub.trainers import CTRTrainer
-
-os.makedirs("./saved/bst", exist_ok=True)
-
-ctr_trainer = CTRTrainer(
+# 5. Train and evaluate
+trainer = CTRTrainer(
     model,
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
     n_epoch=5,
-    earlystop_patience=2,
-    device="cpu",
-    model_path="./saved/bst"
+    earlystop_patience=3,
+    device="cpu",  # Use "cuda:0" on a GPU to take advantage of parallel self-attention
+    model_path=save_dir,
 )
-
-ctr_trainer.fit(train_dl, val_dl)
+trainer.fit(train_dl, val_dl)
+test_auc = trainer.evaluate(trainer.model, test_dl)
+print(f"BST Test ROC-AUC: {test_auc:.4f}")
 ```
 
 ---
 
-## 5. Model Evaluation and Result Analysis
+## 3. Tuning
 
-```python
-auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
-```
-
----
-
-## 6. Tuning Suggestions
-
-This example uses one Transformer layer. When choosing `nhead`, first work out the width of the concatenated embeddings at each position. Here the width is 16 and `nhead=8`, so each head gets two dimensions. When changing the history length, leave a position at the end for the candidate item.
-
----
-
-## 7. FAQ and Troubleshooting
-
-### Q1: What is the core difference between BST and DIN?
-- DIN uses target attention and focuses only on the relationship between the target item and the history
-- BST uses self-attention to capture relationships among historical items themselves (for example, buying a phone case → buying a screen protector)
-
-### Q2: Why does a feature-dimension and `nhead` mismatch cause an error?
-The Transformer requires `sum(history_feature.embed_dim) % nhead == 0`, and the total dimensions of the history and target features must be equal. In this example, the two history features each have 8 dimensions, so the Transformer dimension is 16.
-
-The position encoding supports up to `max_seq_len` positions, including the candidate at the end of the history. For 50 history positions, set `max_seq_len` to at least 51.
-
-### Q3: How fast is BST for online inference?
-A forward pass compares positions across the sequence. Longer histories make attention more expensive, so measure inference time on the target device at the batch size and history length you plan to use.
-
----
-
-## 8. Model Visualization
-
-Install the project's `visualization` extra and Graphviz to view the graph in Jupyter or save it as a PNG.
-
-```python
-from torch_rechub.utils.visualization import visualize_model
-visualize_model(model, save_path="bst_architecture.png", dpi=300)
-```
-
----
-
-## 9. ONNX Export
-
-```python
-from torch_rechub.utils.onnx_export import ONNXExporter
-exporter = ONNXExporter(model, device="cpu")
-exporter.export("bst.onnx", dynamic_batch=True)
-```
-
----
-
-## Complete Example
-
-```python
-import os
-import pandas as pd
-import torch
-
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
-from torch_rechub.models.ranking import BST
-from torch_rechub.trainers import CTRTrainer
-from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
-
-
-def main():
-    torch.manual_seed(2022)
-    os.makedirs("./saved/bst", exist_ok=True)
-
-    data = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
-    train, val, test = generate_seq_feature(
-        data=data, user_col="user_id", item_col="item_id",
-        time_col="time", item_attribute_cols=["cate_id"]
-    )
-    n_users, n_items, n_cates = data["user_id"].max(), data["item_id"].max(), data["cate_id"].max()
-
-    features = [
-        SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)
-    ]
-    target_features = [
-        SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8),
-        SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8)
-    ]
-    history_features = [
-        SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8, pooling="concat", shared_with="target_item_id"),
-        SequenceFeature("hist_cate_id", vocab_size=n_cates + 1, embed_dim=8, pooling="concat", shared_with="target_cate_id")
-    ]
-
-    train_dict, val_dict, test_dict = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-    train_y, val_y, test_y = train_dict.pop("label"), val_dict.pop("label"), test_dict.pop("label")
-
-    dg = DataGenerator(train_dict, train_y)
-    train_dl, val_dl, test_dl = dg.generate_dataloader(
-        x_val=val_dict, y_val=val_y, x_test=test_dict, y_test=test_y, batch_size=4096
-    )
-
-    model = BST(
-        features=features, history_features=history_features, target_features=target_features,
-        mlp_params={"dims": [256, 128]}, nhead=8, dropout=0.2, num_layers=1
-    )
-
-    ctr_trainer = CTRTrainer(
-        model, optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
-        n_epoch=2, earlystop_patience=4, device="cpu", model_path="./saved/bst/"
-    )
-    ctr_trainer.fit(train_dl, val_dl)
-
-    auc = ctr_trainer.evaluate(ctr_trainer.model, test_dl)
-    print(f"Test AUC: {auc:.4f}")
-
-
-if __name__ == "__main__":
-    main()
-```
+- **Transformer depth (`num_layers`).** In the original experiments, `num_layers=1` often outperformed three or four layers on e-commerce click sequences with shallow feature relationships. A deeper network can overfit a small click log and increase online inference latency considerably.
+- **History truncation.** Self-attention has $O(L^2)$ complexity. For online ranking, use the 90th percentile of user history lengths to choose `max_len`, typically between `30` and `100`.

@@ -5,6 +5,8 @@ description: Train DSSM on MovieLens, export user and movie embeddings, and retr
 
 # DSSM Tutorial
 
+For the current DSSM workflow, follow [Two-tower candidate retrieval](/tutorials/retrieval). It covers explicit and in-batch negatives, tower embeddings, and full-catalog evaluation.
+
 ## 1. Model Overview and Use Cases
 
 DSSM encodes users and movies separately. The user tower reads profile attributes and viewing history, and the item tower reads movie IDs and genres. After training, you can compute the catalog's movie embeddings once and look up the closest movies for each user.

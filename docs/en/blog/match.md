@@ -1,72 +1,78 @@
 ---
-title: Training retrieval models
-description: How retrieval models use loss functions, vector similarity, and temperature scaling.
+title: Training Retrieval Models and Choosing a Search Metric
+description: Pointwise, pairwise, and listwise training, equivalence of vector search metrics, and softmax temperature scaling
 ---
 
-# Training retrieval models
+# Training Retrieval Models and Choosing a Search Metric
 
-## 1. What does the model compare in a training example?
+Two-tower and sequential retrieval models combine **offline representation learning** with **online approximate nearest-neighbor (ANN) search**. A mismatch between the training objective, vector normalization, and search metric can produce a low online recall rate even when training loss converges. It can also put the least relevant items first when merging results from several retrievers. This guide covers the mathematical conventions and tuning choices for retrieval in Torch-RecHub.
 
-A single viewing event can produce several kinds of training examples. Suppose a user watched movie A. The `mode` of `MatchTrainer` determines how the trainer uses the scores returned by the model.
+---
 
-### 1.1 Score each user–item pair (mode = 0)
+## 1. Training objectives and `MatchTrainer` modes
 
-Each row contains a user, a movie, and a label: 1 for a positive example and 0 for a negative. By default, DSSM returns a score between 0 and 1. The trainer uses binary cross-entropy (BCE) to compare that score with the label.
+The same interaction log can supply three forms of supervision. In `MatchTrainer`, select one with `mode`:
 
-### 1.2 Compare a positive and a negative item (mode = 1)
+| `mode` | Objective | One training example | Loss | Example models |
+| :---: | :--- | :--- | :--- | :--- |
+| `0` | **Pointwise** binary classification | `(user, item, label ∈ {0, 1})` | Binary cross-entropy `BCELoss`; enabling `in_batch_neg=True` switches to full-batch cross-entropy. | `DSSM` |
+| `1` | **Pairwise** ranking | `(user, pos_item, neg_item)` | Bayesian personalized ranking loss `BPRLoss` | `FaceBookDSSM`, `SASRec` (positive and negative sequences) |
+| `2` | **Listwise** classification over candidates | `(user, pos_item, [neg_1, ..., neg_K])`, with the target at index `0` | Multiclass cross-entropy `CrossEntropyLoss` | `YoutubeDNN`, `MIND`, `ComiRec`, `GRU4Rec`, `SINE` |
 
-For the same user, take a movie A they watched and a sampled movie B. FaceBookDSSM returns two scores. The BPR loss depends on their difference: the higher A scores above B, the lower the loss. The two scores do not need separate targets of 1 and 0.
+### 1. Point-wise (`mode = 0`)
 
-$$
-L = -\frac{1}{N}\sum_{i=1}^{N}\log\sigma(s_i^+ - s_i^-)
-$$
+Label positive interactions `1` and sampled negatives `0`, then fit the match probability $\hat{y} = \sigma(\langle u, v \rangle)$ for each pair. It is easy to vary the positive-to-negative ratio. Without temperature scaling, the default loss exerts less pressure on fine ranking differences in the tail than a contrastive loss.
 
-Here $s_i^+$ and $s_i^-$ are the positive and negative scores for user example $i$. [Derivation of BPR](https://www.cnblogs.com/pinard/p/9128682.html)
+### 2. Pair-wise (`mode = 1`)
 
-### 1.3 Select the positive from a candidate set (mode = 2)
+For a given user, optimize the difference between the positive score $s_i^+$ and negative score $s_i^-$ directly, without constraining either score's absolute value. The BPR loss is:
 
-For a candidate list `[A, B, C, D]` with A as the positive, the target label is its position, `0`. YoutubeDNN scores each movie. The trainer passes all four raw scores to cross-entropy, which rewards selecting A from these candidates.
+$$\mathcal{L}_{\text{BPR}} = -\frac{1}{N} \sum_{i=1}^{N} \ln \sigma\left(s_i^+ - s_i^-\right)$$
 
-With in-batch sampling, DSSM also uses other users' positive items in the batch as candidates. The trainer then uses cross-entropy even with `mode=0`. For an example of how to construct a batch, see the [retrieval tutorial](/tutorials/retrieval).
+### 3. Listwise training and in-batch negatives (`mode = 2` / `in_batch_neg = True`)
 
-## 2. Which distance should I use for retrieval?
+Treat retrieval as multiclass classification: identify the single positive among the candidates $\{v^+, v_1^-, \dots, v_K^-\}$ using temperature-scaled softmax cross-entropy:
 
-In DSSM, both towers produce unit-length vectors. Training scores them with a dot product, while an item index may offer distances such as cosine or angular. How do they relate?
+$$\mathcal{L}_{\text{CE}} = -\frac{1}{N} \sum_{i=1}^{N} \ln \frac{\exp\left(\langle u_i, v_i^+ \rangle / \tau\right)}{\exp\left(\langle u_i, v_i^+ \rangle / \tau\right) + \sum_{k=1}^{K} \exp\left(\langle u_i, v_{i,k}^- \rangle / \tau\right)}$$
 
-### Cosine similarity and the dot product
+Enabling `in_batch_neg=True` in `MatchTrainer` removes the need to generate a `neg_items` column offline. The trainer reuses the item vectors from other positive interactions in the same batch as negative candidates, making more efficient use of the examples on the GPU.
 
-Cosine similarity divides the dot product of two vectors by the product of their lengths.
+::: warning Popularity bias in in-batch sampling
+With random batches, the probability of drawing an item as a negative is proportional to its impression or interaction count. Popular items therefore receive more negative gradients. If recall is unusually low for popular items, try explicit sampling with a smoothed frequency distribution (for example, `sample_method=1`, which uses $p(i) \propto f(i)^{0.75}$), or use `YoutubeSBC` with its log-prior correction.
+:::
 
-$$
-\cos(a,b)=\frac{a^\top b}{\lVert a\rVert\,\lVert b\rVert}
-$$
+---
 
-The closer the directions of two vectors, the closer their cosine similarity is to 1. After L2 normalization, the denominator equals 1, so a dot product gives the cosine similarity directly. If you switch models, check whether the exported vectors are also normalized.
+## 2. When inner product, cosine similarity, and Euclidean distance give the same ranking
 
-### Euclidean distance
+In common Torch-RecHub two-tower implementations such as `DSSM`, `YoutubeDNN`, `MIND`, and `ComiRec`, both `user_tower` and `item_tower` finish with `F.normalize(emb, p=2, dim=-1)`. The exported vectors have L2 norm `1` ($\lVert u \rVert_2 = \lVert v \rVert_2 = 1$).
 
-For two unit vectors, expanding their squared Euclidean distance gives the following expression.
+On this **unit hypersphere**, three common search metrics induce the same ranking:
 
-$$
-\lVert a-b\rVert^2 = \lVert a\rVert^2 + \lVert b\rVert^2 - 2a^\top b = 2-2\cos(a,b)
-$$
+1. **Cosine similarity equals the inner product.**
+   $$\cos(u, v) = \frac{u^\top v}{\lVert u \rVert_2 \cdot \lVert v \rVert_2} = u^\top v$$
+   A Faiss inner-product index (`metric="IP"`) therefore scores vectors by their exact cosine similarity without a division by their norms at query time.
 
-Sorting by decreasing cosine similarity gives the same order as sorting by increasing Euclidean distance. The project's Annoy wrapper defaults to `angular`, which also decreases as cosine similarity increases for unit vectors. When merging retrieval results, check which direction each score or distance uses before sorting the movies.
+2. **Squared Euclidean distance decreases as cosine similarity increases.**
+   Expanding the squared Euclidean distance between unit vectors gives:
+   $$\lVert u - v \rVert_2^2 = \lVert u \rVert_2^2 + \lVert v \rVert_2^2 - 2 u^\top v = 2 - 2 \cos(u, v)$$
+   **Maximizing inner product or cosine similarity** ranks candidates in the same order as **minimizing Euclidean distance (`L2`) or angular distance (Annoy `"angular"`)**.
 
-## 3. Why divide scores by a temperature?
+::: tip Checks for your search index
+1. **Keep the trained metric for unnormalized vectors.** Session models that do not L2-normalize their tower outputs, such as `NARM` and `STAMP`, train with the raw inner product $u^\top v$. Item-vector magnitudes can encode popularity bias. **Use inner product in the serving index** (Faiss `"IP"` or Annoy `"dot"`); changing it to `"COSINE"` or `"L2"` changes the ranking.
+2. **Check the score direction when merging results.** A **smaller** `L2` or `angular` distance means a closer match. Convert distances to similarities before merging and truncating the lists (for example, $\cos = 1 - d_{\text{L2}}^2 / 2$).
+:::
 
-Take four candidate movies with A as the positive and cosine scores of `[1, -1, -1, -1]`. A ranks first, but its softmax probability is still below 1. Its cross-entropy loss is approximately
+---
 
-$$
--\log\frac{e^1}{e^1+3e^{-1}} \approx 0.341
-$$
+## 3. How the softmax temperature $\tau$ affects gradients and how to tune it
 
-Dividing all scores by a temperature of `0.2` gives `[5, -5, -5, -5]`. The loss for the same positive becomes
+After L2 normalization, every user–item inner product lies in $[-1, 1]$. If raw cosine scores go into cross-entropy ($\tau = 1.0$), even a positive score of `1.0` against three negatives at `-1.0` receives a softmax probability of only $\frac{e^1}{e^1 + 3e^{-1}} \approx 0.711$. The loss remains `0.341`, limiting the model's ability to distinguish high-similarity **hard negatives** late in training.
 
-$$
--\log\frac{e^5}{e^5+3e^{-5}} \approx 0.00013619
-$$
+A temperature $\tau \in (0, 1)$ amplifies the logits to $z_k = \langle u, v_k \rangle / \tau$. The gradient magnitude for negative $k$ is proportional to its softmax probability:
 
-The candidate order stays the same. A lower temperature assigns more probability to the highest-scoring candidate. If a negative ranks first, lowering the temperature also amplifies that error. You can check the calculations against [PyTorch's cross-entropy definition](https://pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html).
+$$\frac{\partial \mathcal{L}_{\text{CE}}}{\partial \langle u, v_k^- \rangle} = \frac{1}{\tau} \cdot \frac{\exp(\langle u, v_k^- \rangle / \tau)}{\sum_{j} \exp(\langle u, v_j \rangle / \tau)}$$
 
-By default, DSSM applies a sigmoid to the dot product and trains with BCE, without temperature scaling. With in-batch sampling, `MatchTrainer` uses the model's `temperature` to scale the candidate scores. YoutubeDNN uses this parameter in its default forward pass.
+- **Large $\tau$ (for example, `>= 0.5`).** The distribution approaches uniform, and easy negatives share the gradient, reducing precision at the top of the ranking.
+- **Small $\tau$ (for example, `< 0.005`).** Almost all of the gradient goes to the single highest-scoring negative. With false negatives, such as unexposed items the user would actually like, training can oscillate or overflow numerically.
+- **Suggested search values.** For normalized two-tower models trained with listwise objectives or in-batch negatives, start with a grid search over **`[0.02, 0.05, 0.07, 0.1]`** using validation `Recall@10` or `NDCG@10`.

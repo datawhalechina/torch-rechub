@@ -1,141 +1,147 @@
 ---
 title: ONNX export and quantization
-description: Export a trained model to ONNX, verify its predictions, and try INT8 or FP16 inference
+description: Export dictionary-input models and individual towers to ONNX, then benchmark INT8 and FP16 inference
 ---
 
 # ONNX export and quantization
 
-Export a trained model as a `.onnx` file to run predictions with ONNX Runtime. Start with FP32 and compare its score against PyTorch for one test record. Once the scores agree, try INT8 or FP16 on the device that will serve the model. [Check both scores on one record](/serving/demo)
+Torch-RecHub models accept a `{feature_name: Tensor}` dictionary during PyTorch training. ONNX graphs take a flat list of positional tensors. The exporter in `torch_rechub.utils.onnx_export` inspects the model and uses `ONNXWrapper` to determine feature order, configure dynamic batch or sequence axes, and write the `.onnx` file without changing the model's `forward` method. The package also provides dynamic `INT8` quantization for CPUs and `FP16` conversion for GPUs.
 
-![Compare predictions on the same input before testing INT8 on CPU or FP16 on GPU](/img/diagrams/en/onnx_quantization_flow.svg)
+![Compare PyTorch and FP32 ONNX predictions on the same sample before verifying INT8 or FP16 on the target hardware](/img/diagrams/en/onnx_quantization_flow.svg)
 
-## Install the dependencies
+---
 
-Install the ONNX extra in the environment you use for export.
+## Install optional dependencies
 
 ```bash
-pip install "torch-rechub[onnx]"
+# From a source checkout: uv sync --extra onnx
+python -m pip install "torch-rechub[onnx]"
 ```
 
-This extra includes the CPU build of ONNX Runtime and the FP16 conversion tools. For NVIDIA GPU inference, use an `onnxruntime-gpu` build that matches your CUDA installation and driver. Check that `onnxruntime.get_available_providers()` includes `CUDAExecutionProvider`.
+The `onnx` extra includes `onnx`, `onnxscript`, the CPU version of `onnxruntime`, and `onnxconverter-common` for half-precision conversion. For inference or benchmarking on an NVIDIA GPU, install `onnxruntime-gpu` for your CUDA and cuDNN versions. Check that `onnxruntime.get_available_providers()` includes `"CUDAExecutionProvider"`.
 
-## Export with the trainer
+---
 
-Each `trainer` below comes from the corresponding training example. By default, the exporter builds sample inputs from the feature definitions. If you have a test batch, pass it as `dummy_input` to match the actual input shapes. With a dynamic batch dimension, the exported model accepts one or more records per call.
+## Export an ONNX model
 
-### Export a click-through rate model
+`CTRTrainer`, `MatchTrainer`, `MTLTrainer`, and `SeqTrainer` provide `.export_onnx()`. If you omit `dummy_input`, the exporter can inspect the model's `Feature` definitions to construct example tensors. You can also pass a real test batch as `dummy_input=example_batch` to specify the field shapes.
+
+### 1. Export ranking and multi-task models
 
 ```python
-from torch_rechub.trainers import CTRTrainer
+# Export a single-task ranking model such as DeepFM, DCNv2, or DIN
+ctr_trainer.export_onnx("deepfm_fp32.onnx", dynamic_batch=True)
 
-# ... trainer.fit(train_dl, val_dl)
-trainer.export_onnx("deepfm.onnx")
+# Export a multi-task model such as MMOE, PLE, or ESMM
+mtl_trainer.export_onnx("mmoe_fp32.onnx", dynamic_batch=True)
 ```
 
-### Export a retrieval model or its towers
+### 2. Export retrieval towers separately
 
-If you can precompute item vectors, export the two towers separately. The offline index builder runs the item tower, and each new request runs the user tower. You can also export the complete model using the default `MatchTrainer` export mode.
+In production retrieval, the item tower periodically computes embeddings for the whole catalog offline. The user tower runs on each incoming request. Use `mode` to export the towers to separate ONNX files. Omitting `mode` exports a joint scoring graph.
 
 ```python
-from torch_rechub.trainers import MatchTrainer
+# Export the user tower: user feature fields in, normalized user embedding out
+match_trainer.export_onnx("user_tower.onnx", mode="user", dynamic_batch=True)
 
-# Export the user tower to compute user embeddings.
-trainer.export_onnx("user_tower.onnx", mode="user")
-
-# Export the item tower to compute item embeddings.
-trainer.export_onnx("item_tower.onnx", mode="item")
+# Export the item tower: item feature fields in, normalized item embedding out
+match_trainer.export_onnx("item_tower.onnx", mode="item", dynamic_batch=True)
 ```
 
-### Export a multi-task model
+### 3. Exporter fallback and advanced options (`onnx_export_kwargs`)
+
+- **Exporter selection.** `CTRTrainer`, `MatchTrainer`, and `MTLTrainer` first try PyTorch 2.x `torch.onnx.export(..., dynamo=True)`, using `dynamic_shapes` for dynamic batch sizes. For environments or custom operators that Dynamo cannot trace, the framework falls back to the legacy TorchScript exporter with `dynamic_axes`. For autoregressive models that need dynamic batch sizes or sequence lengths, `SeqTrainer` tries TorchScript first for compatibility.
+- **Native exporter options.** Pass options through `onnx_export_kwargs` to select the backend explicitly, for example with `"dynamo": False`.
 
 ```python
-from torch_rechub.trainers import MTLTrainer
-
-trainer.export_onnx("mmoe.onnx")
-```
-
-### Pass options to the PyTorch exporter
-
-Use `onnx_export_kwargs` to select the PyTorch exporter. Here, `dynamo=False` selects the legacy exporter. Options already set by Torch-RecHub cannot be repeated in this dictionary.
-
-```python
-trainer.export_onnx(
-    "model.onnx",
-    dynamic_batch=True,  # Allow a variable batch size.
-    onnx_export_kwargs={
-        "dynamo": False,  # Use the legacy exporter for this example.
-    },
+ctr_trainer.export_onnx(
+    "model_fp32.onnx",
+    dynamic_batch=True,
+    onnx_export_kwargs={"dynamo": False},  # Select the legacy TorchScript exporter explicitly
 )
 ```
 
-The wrapper sets `f`, `input_names`, `output_names`, `opset_version`, `do_constant_folding`, `verbose` and the automatically generated `dynamic_axes`. Passing one of these again in `onnx_export_kwargs` raises `ValueError`.
+::: warning Exporter-managed options
+`ONNXExporter` supplies the output path `f`, `input_names`, `output_names`, `opset_version`, `do_constant_folding`, `verbose`, and the inferred `dynamic_axes`. Specifying them again in `onnx_export_kwargs` raises a `ValueError`. Open the exported `.onnx` file in [Netron](https://netron.app/) to inspect input names, dtypes (`int64` for categorical indices, `float32` for continuous fields), and dynamic axes.
+:::
 
-Start with the default exporter for most models. The CTR, matching and multi-task trainers first try Dynamo with `dynamic_shapes` for a variable batch size. If that fails, they fall back to the legacy exporter with `dynamic_axes`. The wrapper also uses the legacy exporter on PyTorch versions that lack the `dynamo` argument. For sequence models, `SeqTrainer` defaults to the legacy exporter when the batch size or sequence length varies. You can explicitly select Dynamo for fixed input shapes.
+---
 
-### Inspect the exported model
+## Quantize a model (INT8 / FP16)
 
-Open the `.onnx` file in Netron to see input names, data types and tensor shapes. Use these to build the input dictionary for ONNX Runtime. [Netron](https://netron.app/)
+After exporting the `FP32` model and [checking predictions on one example](/serving/demo), use `torch_rechub.utils.quantization.quantize_model` to reduce model size and improve throughput on the target hardware.
 
-## Choose a lower-precision format
+| Mode | Target hardware | Implementation | When to use it |
+| :--- | :--- | :--- | :--- |
+| `mode="int8"` | **CPU inference** | ONNX Runtime's `quantize_dynamic` applies dynamic weight quantization to linear operators such as `Gemm` and `MatMul`. | Requires no calibration data. Intended for standard single-file models `< 2 GB`. |
+| `mode="fp16"` | **GPUs with half-precision support** | `onnxconverter-common` converts internal floating-point weights and operations to IEEE FP16. | Input and output ports stay `FP32` by default, so callers can use the same inputs. |
 
-Choose the format for the machine that will run inference.
-
-- **CPU.** Try `int8` for dynamic quantization of supported operators such as linear layers and matrix multiplication.
-- **GPU with half-precision support.** Try `fp16` to reduce the size of floating-point weights. The speed depends on the hardware and the operators in the model.
-
-Both modes work with standard single-file ONNX models. Models over 2 GB with external weights and GPU INT8 calibration require other tools. Both examples below start from the same `model_fp32.onnx`.
-
-### 1. Dynamic INT8 quantization for CPU
+### 1. Dynamic INT8 quantization for CPUs
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-quantize_model("model_fp32.onnx", "model_int8.onnx", mode="int8")
+quantize_model(
+    "deepfm_fp32.onnx",
+    "deepfm_int8.onnx",
+    mode="int8",
+    per_channel=False,     # Whether to compute a separate quantization scale for each output channel
+    reduce_range=False,    # On older CPUs without VNNI, set True to use a 7-bit range and avoid overflow
+    weight_type="qint8",   # Choose "qint8" (signed) or "quint8" (unsigned)
+)
 ```
 
-You can adjust how INT8 weights are represented with the following options.
-- `per_channel=True` enables per-channel weight quantization.
-- `reduce_range=True` reduces the range of integer values used for quantization.
-- `weight_type` selects the quantized weight type, either `"qint8"` or `"quint8"`.
+::: info ONNX Runtime compatibility
+- ONNX Runtime `>= 1.16` removed the legacy `optimize_model` argument. To preprocess and fuse the graph before quantization, call `onnxruntime.quantization.shape_inference.quant_pre_process` separately.
+- If ONNX Runtime `< 1.18` reports conflicting shapes for a `Gemm` node in a Dynamo-exported model, export again with `onnx_export_kwargs={"dynamo": False}` before applying INT8 quantization. For ORT `>= 1.18`, the framework removes conflicting shape metadata in memory.
+:::
 
-Existing scripts can still use `dynamic_int8` or `dynamic` as aliases for `int8`. Pass node filters to quantize only selected nodes.
-
-**What if my script uses `optimize_model=True`?** ONNX Runtime removed this argument in version 1.16. If your model needs preprocessing, run ONNX Runtime's `quant_pre_process()` before quantization.
-
-**What if a Dynamo-exported Gemm node has conflicting shapes?** With ONNX Runtime 1.18 or later, the conversion utility can clear duplicate shape information in memory and preserve the original ONNX file. With an older Runtime, re-export the model with `onnx_export_kwargs={"dynamo": False}` and quantize that file.
-
-### 2. FP16 conversion for GPU
+### 2. Convert to FP16 for GPUs
 
 ```python
 from torch_rechub.utils.quantization import quantize_model
 
-quantize_model("model_fp32.onnx", "model_fp16.onnx", mode="fp16")
+quantize_model(
+    "deepfm_fp32.onnx",
+    "deepfm_fp16.onnx",
+    mode="fp16",
+    keep_io_types=True,  # True by default: keep floating-point inputs and outputs as float32 and categorical IDs as int64
+)
 ```
 
-The default, `keep_io_types=True`, keeps floating-point inputs and outputs in FP32, so callers can reuse the original inputs. Integer category IDs retain their type. If your caller will supply half-precision floating-point inputs, pass `keep_io_types=False` or the CLI flag `--no-keep-io-types`. Older scripts can still use the mode name `float16`.
+If your inference service already supplies `float16` inputs, set `keep_io_types=False` (CLI: `--no-keep-io-types`) to avoid casts at the input and output.
 
-## Run the examples and compare inference times
+---
 
-Run the following commands from the repository root and substitute your own model paths.
+## Command-line conversion and performance benchmarks
 
-### Quantization script
+The repository includes conversion and latency benchmarking scripts under `examples/serving/`.
+
+### 1. Quantize from the command line
 
 ```bash
-python examples/serving/quantize_onnx.py --input model_fp32.onnx --output model_int8.onnx --mode int8
-python examples/serving/quantize_onnx.py --input model_fp32.onnx --output model_fp16.onnx --mode fp16
+# Generate a dynamic INT8 model for CPU inference
+uv run --extra onnx python examples/serving/quantize_onnx.py \
+    --input deepfm_fp32.onnx --output deepfm_int8.onnx --mode int8
+
+# Generate a half-precision FP16 model for GPU inference
+uv run --extra onnx python examples/serving/quantize_onnx.py \
+    --input deepfm_fp32.onnx --output deepfm_fp16.onnx --mode fp16
 ```
 
-### Inference benchmark
+### 2. Compare model size and inference latency
 
-Compare file sizes and inference times for FP32, INT8 and FP16 models.
+Save a batch of real, preprocessed test features to an `.npz` file, using the ONNX input names as keys (for example, `np.savez("batch.npz", **x_batch)`). Check that categorical indices fall within the vocabulary before running the benchmark:
 
 ```bash
-python examples/serving/benchmark_onnx_quantization.py --fp32 model_fp32.onnx --int8 model_int8.onnx --inputs batch.npz
-python examples/serving/benchmark_onnx_quantization.py --fp32 model_fp32.onnx --fp16 model_fp16.onnx --inputs batch.npz --provider CUDAExecutionProvider
+# Compare FP32 and INT8 file sizes and end-to-end latency on a single CPU thread
+uv run --extra onnx python examples/serving/benchmark_onnx_quantization.py \
+    --fp32 deepfm_fp32.onnx --int8 deepfm_int8.onnx --inputs batch.npz
+
+# Compare FP32 and FP16 inference latency on a GPU (requires onnxruntime-gpu)
+python examples/serving/benchmark_onnx_quantization.py \
+    --fp32 deepfm_fp32.onnx --fp16 deepfm_fp16.onnx \
+    --inputs batch.npz --provider CUDAExecutionProvider
 ```
 
-Use `batch.npz` to fix the inputs for the comparison. The keys must match the ONNX input names, as in `np.savez("batch.npz", user_id=user_ids, item_id=item_ids)`. For category IDs, masks or sequence lengths, use real values produced by the training preprocessing and preserve the type of each field. For models with only floating-point inputs, you can omit `--inputs` to use random inputs generated with a fixed seed.
-
-The script feeds the same batch to each model. If FP16 conversion changed a floating-point input type, the script casts it as needed. GPU mode checks whether the CUDA provider is registered. The device used for each operator still depends on the model and Runtime.
-
-The size reported is for the `.onnx` file alone. CPU operators use a single thread, and timings include input and output copies. After comparing speed, evaluate metrics such as ranking AUC and LogLoss on the same validation set before and after quantization.
+After benchmarking inference throughput, compare task metrics before and after quantization on the full held-out validation or test set. For ranking, check **ROC-AUC** and **LogLoss** and confirm that any loss of accuracy is acceptable for the application before deployment.

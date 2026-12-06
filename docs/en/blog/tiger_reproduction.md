@@ -1,106 +1,116 @@
 ---
 title: Reproducing TIGER
-description: Generate semantic IDs, train TIGER, and retrieve items on a small dataset with torch-rechub.
+description: Generating discrete semantic IDs with RQ-VAE residual vector quantization and decoding them with trie-constrained T5 beam search
 ---
 
-# Reproducing TIGER in torch-rechub
+# Reproducing TIGER
 
-TIGER names each item with a sequence of symbols, such as `<a_1><b_3><c_5>`. During training, it replaces the movies in a user's history with these names and trains T5 to generate the next movie's name one symbol at a time. During retrieval, each symbol restricts the possible continuations to names in the catalog. The completed name maps back to a movie. This sequence of symbols is the movie's *semantic ID*.
-
-For a first run, the two commands in section 4 take a small synthetic dataset through training and test evaluation. To work with real movies, follow section 5 to encode their vectors with RQ-VAE first. The entry points are `examples/generative/run_tiger_movielens.py` for MovieLens and `examples/generative/run_tiger_amazon_books.py` for Amazon Books. Both examples use a small T5 to demonstrate encoding, training, and retrieval. Reproducing the paper's metrics also depends on the data and training configuration.
-
-## 1. Source files
-
-- **Model** — `torch_rechub/models/generative/tiger.py`
-  - `TIGERModel` extends `transformers.T5ForConditionalGeneration` with `set_hyper(temperature)` and a temperature-scaled `ranking_loss`.
-- **Data and constrained decoding** — `torch_rechub/utils/data.py`
-  - `TigerSeqDataset` maps the item IDs in `inter.json` to semantic ID strings and creates leave-one-out examples for `train`, `valid`, and `test`.
-  - `Trie` builds a prefix tree of all valid semantic IDs and supplies `prefix_allowed_tokens_fn` for constrained beam search.
-- **Semantic ID generation** — `examples/generative/run_rqvae_amazon_books.py`
-  - RQ-VAE applies residual quantization to the item embeddings and exports `semantic_ids.json`.
-- **Example scripts** — `run_tiger_movielens.py` and `run_tiger_amazon_books.py` both support `train`, `test`, and synthetic data generation.
+Traditional two-tower retrieval searches continuous vectors using an external approximate nearest-neighbor index. **TIGER (Transformer Index for Generative Recommenders, NeurIPS 2023)** instead performs end-to-end generative retrieval with **discrete semantic IDs**:
+1. **Stage 1: Build the semantic index.** A residual vector-quantized autoencoder (**RQ-VAE**) encodes each item's continuous content vector as a fixed-length tuple of discrete codes, for example `<a_12><b_7><c_91>`. Semantically similar items share high-level prefixes.
+2. **Stage 2: Generate the next item with constrained decoding.** Replace the items in a user's history with their semantic ID tokens. Train a `T5` sequence-to-sequence model to generate the next item's semantic ID one token at a time. At inference, build a **prefix tree (trie)** of valid catalog IDs and use it to constrain beam search. Every prefix must lead to an existing catalog item.
 
 ---
 
-## 2. Data format
+## 1. Modules and entry points
 
-TIGER needs two JSON files.
-
-- **`inter.json`** maps `{user_id: [item_id, item_id, ...]}`. Each user's item history is in chronological order. Item IDs start at 1, with `0` reserved for padding.
-- **`semantic_ids.json`** maps `{item_id: ["<a_..>", "<b_..>", ...]}`. Every item in `inter.json` needs a semantic ID from RQ-VAE.
-
-`TigerSeqDataset` constructs the leave-one-out splits as follows.
-
-- `train` expands `items[:-2]` into `(history, next_item)` examples, one per eligible position.
-- `valid` uses `items[:-2]` as the history and `items[-2]` as the target.
-- `test` uses `items[:-1]` as the history and `items[-1]` as the target.
-
-A user needs at least four interactions to produce a training example. Three interactions yield only validation and test examples.
+| Module or script | Component | Purpose |
+| :--- | :--- | :--- |
+| `torch_rechub/models/generative/rqvae.py` | `RQVAEModel` | Multi-stage residual vector quantization encoder and decoder. Supports Sinkhorn–Knopp optimal transport at the final stage to reduce codebook collapse and code collisions. |
+| `torch_rechub/models/generative/tiger.py` | `TIGERModel` | Extends `transformers.T5ForConditionalGeneration` with a semantic code vocabulary and temperature-scaled loss. |
+| `torch_rechub/utils/data.py` | `TigerSeqDataset`, `Trie` | Expand item sequences into semantic tokens, build leave-one-out splits, and construct the `prefix_allowed_tokens_fn` callback from valid semantic ID prefixes. |
+| `examples/generative/run_rqvae_amazon_books.py` | RQ-VAE training and export | Train the residual codebooks and export `semantic_ids.json` in original item-index order. |
+| `examples/generative/run_tiger_movielens.py` and `run_tiger_amazon_books.py` | TIGER training and evaluation | Run a synthetic smoke test, convert real data, train T5 from scratch, and evaluate with constrained beam search. |
 
 ---
 
-## 3. Run modes
+## 2. Input formats and leave-one-out splitting
 
-Both scripts select the stage to run with `--mode`.
+TIGER reads two JSON files for training and testing. Both must use exactly the same item numbering:
 
-| Mode | What it does |
-| --- | --- |
-| `generate-toy-data` | Writes a small synthetic dataset to `--data_inter_path` and `--data_indice_path`, the same paths used for training and evaluation. |
-| `prepare-data` | MovieLens only. Builds `inter.json` and `movie_id_map.json` from the original `ratings.dat`. |
-| `train` | Adds semantic ID tokens, calls `resize_token_embeddings`, trains a randomly initialized T5 from scratch, and saves the tokenizer, configuration, and model to `--output_dir`. |
-| `test` | Loads the checkpoint from `--ckpt_path` (defaults to `--output_dir`), runs constrained beam search, and reports hit@k and ndcg@k. |
-| `all` | Reads the prepared dataset, then runs `train` and `test` in sequence. This is the default. |
+1. **User interaction sequences (`inter.json`)**
+   Format: `{user_id: [item_id_1, item_id_2, ...]}`, with items in ascending interaction time. Valid `item_id` values start at `1`, and `0` is reserved for padding.
+2. **Item-to-semantic-ID mapping (`semantic_ids.json`)**
+   Format: `{"1": ["<a_12>", "<b_7>", "<c_91>"], ...}`. Every `item_id` in `inter.json` must have a list of semantic tokens in `semantic_ids.json`.
 
-By default, the scripts build a vocabulary locally from the semantic IDs and initialize a small T5 with random weights. If you supply `--base_model`, the scripts read its architecture configuration and tokenizer but still train the weights from scratch. Before training, they register segments such as `<a_1>` as individual tokens and resize the embedding table.
+`TigerSeqDataset` uses a standard leave-one-out strategy to construct the three splits:
+- **`train`:** Slide a window over `items[:-2]` to create a `(history_prefix, next_item)` example at each position. A user needs at least `4` interactions to contribute a training example.
+- **`valid`:** Use `items[:-2]` as history and predict `items[-2]`.
+- **`test`:** Use `items[:-1]` as history and predict the last interaction, `items[-1]`.
 
-Testing uses the vocabulary, configuration, and weights saved during training. The scripts check the item-to-semantic-ID mapping and vocabulary size. Retrain TIGER if you change the mapping. If you trained a codebook with the older RQ-VAE quantization and gradient implementation, retrain the codebook, export fresh codes, and then train TIGER.
+---
 
-## 4. Train and evaluate on a small dataset
+## 3. Execution stages (`--mode`)
 
-Run `uv sync --extra generative` from the repository root. The default semantic vocabulary is built locally, so the following toy example can train and evaluate offline. If you explicitly select a T5Tokenizer that requires SentencePiece, also install `sentencepiece` and make the tokenizer files available.
+`run_tiger_movielens.py` and `run_tiger_amazon_books.py` select the stage using `--mode`:
+
+| `--mode` | What it does |
+| :--- | :--- |
+| `generate-toy-data` | Generate a small local dataset of synthetic interactions and semantic IDs for an offline check of encoding, training, and trie-based decoding. |
+| `prepare-data` | MovieLens only. Read the original `ratings.dat` and optionally `vocab.pkl` to build `inter.json` from real data. |
+| `train` | Register each semantic code as a separate token, resize the embedding table, train a small randomly initialized T5 from scratch, and save the vocabulary, configuration, and checkpoints. |
+| `test` | Load the vocabulary and weights from a checkpoint, run beam search constrained by the `Trie`, and report `Hit@K` and `NDCG@K`. |
+| `all` (default) | Read the prepared `inter.json` and `semantic_ids.json`, then run `train` followed by `test`. |
+
+---
+
+## 4. Quick validation and reproduction on real data
+
+From the repository root, install the optional generative recommendation dependencies:
+
+```bash
+uv sync --extra generative
+```
+
+### 1. Test the full workflow with synthetic data
+
+These two commands exercise semantic vocabulary construction, T5 training, and constrained beam-search evaluation without downloading a large dataset:
 
 ```bash
 cd examples/generative
 
-# Generate the example data once. Reuse these files for subsequent training runs.
-python run_tiger_movielens.py --mode generate-toy-data --data_inter_path ./tmp/tiger-toy/ml/inter.json --data_indice_path ./tmp/tiger-toy/ml/semantic_ids.json --toy_num_users 16 --toy_num_items 20
+# 1. Generate the offline synthetic dataset once (16 users and 20 items).
+uv run --extra generative python run_tiger_movielens.py \
+    --mode generate-toy-data \
+    --data_inter_path ./tmp/tiger-toy/ml/inter.json \
+    --data_indice_path ./tmp/tiger-toy/ml/semantic_ids.json \
+    --toy_num_users 16 --toy_num_items 20
 
-# Train from the same paths, then reload the checkpoint for evaluation.
-python run_tiger_movielens.py --mode all --data_inter_path ./tmp/tiger-toy/ml/inter.json --data_indice_path ./tmp/tiger-toy/ml/semantic_ids.json --output_dir ./tmp/tiger-toy/ml/ckpt --epochs 1 --per_device_batch_size 4 --num_beams 4 --metrics hit@1,ndcg@4 --test_batch_size 2 --num_workers 0
+# 2. Train, then evaluate on the test set using constrained beam search.
+uv run --extra generative python run_tiger_movielens.py \
+    --mode all \
+    --data_inter_path ./tmp/tiger-toy/ml/inter.json \
+    --data_indice_path ./tmp/tiger-toy/ml/semantic_ids.json \
+    --output_dir ./tmp/tiger-toy/ml/ckpt \
+    --epochs 2 --per_device_batch_size 4 \
+    --num_beams 4 --metrics hit@1,ndcg@4 \
+    --test_batch_size 2 --num_workers 0
 ```
 
-Run the first command once. The script reports an error if the data files already exist. For subsequent runs, use only the second command. After training it prints the model's save location, evaluates four candidates per test user, and prints Hit@1 and NDCG@4. To report Hit@10, increase `--num_beams` to at least 10.
+> **Tip:** When evaluating `hit@K` or `ndcg@K`, set the beam width `--num_beams` to at least the largest requested $K$. For example, evaluating `hit@10` requires `--num_beams 10` or higher.
 
-This MovieLens toy configuration completed training, checkpoint loading, and evaluation on an RTX 5080 (16 GB). Peak memory allocated to PyTorch tensors was about 106 MiB for the offline example with 16 users and 20 items.
+### 2. Train RQ-VAE and TIGER on MovieLens-1M
 
-For the Amazon Books example, run `run_tiger_amazon_books.py` with `--mode generate-toy-data` and then `--mode all` to train and evaluate. Give it its own data paths and output directory.
+For real data, first follow [Reproducing HLLM](/blog/hllm_reproduction) to generate an item text matrix `item_embeddings_tinyllama.pt` aligned with the same `vocab.pkl` (row `0` is padding). Then run these three steps in `examples/generative/`:
 
-## 5. Train TIGER on MovieLens-1M
-
-With real data, the interaction file and semantic ID table must refer to the same movies. If item `12` in the interactions is movie A, the semantic ID for `12` must come from movie A's vector. Prepare the two files in this order.
-
-1. **Build the interaction sequences.**
-
+1. **Build interaction sequences `inter.json` aligned with the same `vocab.pkl`.**
    ```bash
-   python run_tiger_movielens.py --mode prepare-data \
+   uv run --extra generative python run_tiger_movielens.py \
+       --mode prepare-data \
        --ratings_path ./data/ml-1m/ratings.dat \
        --vocab_path ./data/ml-1m/processed/vocab.pkl \
        --data_inter_path ./data/ml-1m/tiger/inter.json \
        --min_seq_len 5 --max_his_len 20
    ```
 
-   This step sorts interactions by timestamp, filters out users with too few interactions, and writes `movie_id_map.json`. Supply `--vocab_path` to reuse HSTU/HLLM token IDs. Without it, the script independently remaps the items to consecutive IDs starting at 1.
-
-2. **Generate semantic IDs.** Obtain the movie vectors from HLLM preprocessing with the same MovieLens vocabulary. Run RQ-VAE from the working directory used in step 1. Row 0 is PAD, and each remaining row corresponds to the same token ID in both steps.
-
+2. **Train the RQ-VAE residual codebooks and export `semantic_ids.json`.**
    ```bash
-   python run_rqvae_amazon_books.py --data_path ./data/ml-1m/processed/item_embeddings_tinyllama.pt --model_path ./data/ml-1m/tiger --padding_idx 0 --num_workers 0 --device cuda:0
+   uv run --extra generative python run_rqvae_amazon_books.py \
+       --data_path ./data/ml-1m/processed/item_embeddings_tinyllama.pt \
+       --model_path ./data/ml-1m/tiger \
+       --padding_idx 0 --num_workers 0 --device cuda:0
    ```
 
-   The script writes `semantic_ids.json` to `--model_path`. Its keys should match the item IDs in the interaction data.
-
-   Before training, use the snippet below to find movies in the interactions that have no semantic ID. This checks that the IDs exist. Using the same vocabulary for both files is what ensures that each movie gets the right vector.
-
+   Before training TIGER, use this assertion to verify that every item in the interactions has a semantic ID:
    ```python
    import json
 
@@ -111,37 +121,32 @@ With real data, the interaction file and semantic ID table must refer to the sam
 
    referenced = {str(item) for seq in interactions.values() for item in seq}
    missing = sorted(referenced - set(semantic_ids))
-   assert not missing, f"semantic_ids is missing {len(missing)} items, including {missing[:10]}"
+   assert not missing, f"Item IDs missing a semantic ID: {missing[:10]}"
    ```
 
-3. **Train and test.**
-
+3. **Train TIGER and evaluate with trie-constrained decoding.**
    ```bash
-   python run_tiger_movielens.py --mode train \
+   uv run --extra generative python run_tiger_movielens.py \
+       --mode train \
        --data_inter_path ./data/ml-1m/tiger/inter.json \
        --data_indice_path ./data/ml-1m/tiger/semantic_ids.json \
        --output_dir ./ckpt/tiger_ml
-   python run_tiger_movielens.py --mode test --ckpt_path ./ckpt/tiger_ml \
+
+   uv run --extra generative python run_tiger_movielens.py \
+       --mode test \
+       --ckpt_path ./ckpt/tiger_ml \
        --data_inter_path ./data/ml-1m/tiger/inter.json \
-       --data_indice_path ./data/ml-1m/tiger/semantic_ids.json
+       --data_indice_path ./data/ml-1m/tiger/semantic_ids.json \
+       --num_beams 10 --metrics hit@5,hit@10,ndcg@5,ndcg@10
    ```
 
-For real Amazon Books data, follow the same sequence of stages: use `run_rqvae_amazon_books.py` to produce `semantic_ids.json`, prepare `inter.json`, and then run `--mode train` and `--mode test`.
-
 ---
 
-## 6. Evaluation
+## 5. Troubleshooting
 
-In `test` mode, the script runs constrained beam search for each test example.
-
-- `Trie` supplies `prefix_allowed_tokens_fn` so each decoding step can only produce a next token that occurs in a valid semantic ID.
-- `--num_beams` also sets `num_return_sequences`, the number of top candidates returned. With `--filter_items`, generated sequences outside the valid item set receive a very low score.
-- The script reports leave-one-out `hit@k` and `ndcg@k`. Each user has one ground-truth item, so IDCG equals 1. Set the cutoffs with `--metrics hit@1,hit@5,hit@10,ndcg@5,ndcg@10`.
-
----
-
-## 7. Troubleshooting
-
-- A remote `--base_model` requires a cached copy or access to the model repository. For offline runs, use the default semantic vocabulary or a local directory with the model configuration.
-- If `TigerSeqDataset._remap_items()` raises `KeyError`, look up the missing item ID from the error in `semantic_ids.json`. If many IDs are missing, check that the RQ-VAE input vectors and the interaction file use the same vocabulary.
-- **The model keeps generating subwords, or the hit rate is unexpectedly low.** Check that training called both `add_tokens` and `resize_token_embeddings`. Look for `Added N semantic-id tokens` in the log and confirm that `test` loads the vocabulary from the `--output_dir` saved during training.
+1. **`TigerSeqDataset` raises a `KeyError` for a missing item ID.**
+   The item encodings in `inter.json` and `semantic_ids.json` do not match. Pass the same `--vocab_path` to `prepare-data` that you used to generate `item_embeddings_*.pt`, and keep `shuffle=False` during RQ-VAE export.
+2. **The decoder splits semantic IDs into ordinary subwords, and the hit rate is near zero.**
+   During `test`, point `--ckpt_path` to the training `--output_dir` that contains the extended vocabulary saved after `add_tokens` and `resize_token_embeddings`. Loading the original base tokenizer at test time loses the semantic tokens.
+3. **The semantic ID collision rate is too high.**
+   Different items with identical code tuples make decoding ambiguous. Increase the codebook sizes in `num_emb_list`, add quantization stages, or use nonzero `sk_epsilons` for Sinkhorn optimal-transport balancing at the final RQ-VAE stage. Append a distinguishing suffix index to resolve collisions.

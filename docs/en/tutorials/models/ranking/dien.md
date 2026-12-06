@@ -1,89 +1,102 @@
 ---
-title: DIEN Tutorial
-description: Train DIEN on product interaction histories and construct negative histories for its auxiliary loss
+title: DIEN Interest Evolution Ranking
+description: Build per-step negative histories on Amazon Electronics and train DIEN with its auxiliary loss and AUGRU
 ---
 
-# DIEN Tutorial
+# DIEN Interest Evolution Ranking
 
-## 1. Model Overview
+`DIN` applies target attention directly to the original historical item embeddings. It does not model the chronological dependencies between events or potential shifts in interest. **DIEN (Deep Interest Evolution Network)** processes the sequence in two stages:
+1. **Interest extraction (GRU and auxiliary loss).** The GRU captures dependencies at each step. At every valid step, it uses the actual next click $e^+_{t+1}$ and a sampled negative item $e^-_{t+1}$ to compute an auxiliary binary cross-entropy loss $L_{\text{aux}}$. This supervises the hidden states over long sequences, where gradients can otherwise vanish.
+2. **Interest evolution (AUGRU).** Compute a softmax relevance score $a_t$ between each hidden state and the candidate, then multiply it into the GRU update gate ($\tilde{u}_t = a_t \cdot u_t$). The final state reflects how target-relevant interests evolve over time.
 
-DIEN reads a user's actions in order, updating an interest representation at each step. During training it also compares the item the user interacted with next against a sampled negative. This additional training objective is the auxiliary loss.
-
-**Paper**: [Deep Interest Evolution Network for Click-Through Rate Prediction](https://arxiv.org/pdf/1809.03672)
-
-- **Interest Extractor Layer**: GRU over behaviour sequences; auxiliary loss supervises each hidden state with positive/negative next-step samples (paper Eq.7)
-- **Interest Evolution Layer**: AUGRU embeds attention into the update gate; attention is softmax-normalised over the full valid sequence (paper Eq.14-16)
-- **Auxiliary loss**: $L_{aux} = -\frac{1}{N}\sum[\log\sigma(h_t \cdot e^+_{t+1}) + \log(1-\sigma(h_t \cdot e^-_{t+1}))]$
-- **Padding**: index 0 is the padding token; excluded from GRU, AUGRU attention, and auxiliary loss; all-padding samples keep zero hidden state
+**Paper:** [Deep Interest Evolution Network for Click-Through Rate Prediction (AAAI 2019)](https://arxiv.org/abs/1809.03672)
 
 ---
 
-## 2. Key Conventions
+## 1. Input and Loss Requirements
 
-| Convention | Detail |
-|------|------|
-| padding index | Sequences are zero-padded (`generate_seq_feature` default). All sequence and target features must set `padding_idx=0`. |
-| shared_with | Set `shared_with` for both `history_features` and `neg_history_features` to the **name of the target feature**. Here `target_item_id` owns the item embedding table. Both histories look up IDs in that table. `hist_item_id` already points to `target_item_id`, so the negative history also sets `shared_with="target_item_id"`. |
+::: warning Point negative histories at the root embeddings and set `loss_mode=False`
+1. **Align positive and negative histories at every time step.** Alongside `hist_item_id` and `hist_cate_id`, sample an item different from the positive at each non-padding position and look up that item's category. The resulting `neg_hist_item_id` and `neg_hist_cate_id` sequences must have the same length and padding mask as the positive histories.
+2. **Set `shared_with` to the root `target_*` feature.** `EmbeddingLayer` registers only features with `shared_with=None` as root tables. For `neg_history_features`, **point `shared_with` to `"target_item_id"` or `"target_cate_id"`** as appropriate. A reference to `"hist_item_id"` would point to another alias.
+3. **Set `loss_mode=False` explicitly.** `DIEN.forward` returns `(y_pred, alpha * aux_loss)`. Pass `loss_mode=False` to `CTRTrainer` to combine the click prediction loss with the auxiliary sequence loss.
+:::
 
 ---
 
-## 3. Data Preparation
+## 2. End-to-End Training
+
+Run the following script from the **repository root**. It reproduces the training and evaluation in `examples/ranking/run_dien.py`, including negative sampling that preserves item-category pairs.
 
 ```python
+import os
+import random
+import numpy as np
 import pandas as pd
+import torch
 from sklearn.preprocessing import LabelEncoder
-from torch_rechub.utils.data import generate_seq_feature, df_to_dict
 
-raw = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.ranking import DIEN
+from torch_rechub.trainers import CTRTrainer
+from torch_rechub.utils.data import DataGenerator, df_to_dict, generate_seq_feature
 
-# Replicate generate_seq_feature's encoding to build item2cate mapping
-enc_data = raw.copy()
-for feat in enc_data:
-    le = LabelEncoder()
-    enc_data[feat] = le.fit_transform(enc_data[feat]) + 1
-enc_data = enc_data.astype('int32')
-item2cate = enc_data[['item_id','cate_id']].drop_duplicates().set_index('item_id')['cate_id'].to_dict()
-n_items, n_users, n_cates = enc_data['item_id'].max(), enc_data['user_id'].max(), enc_data['cate_id'].max()
+random.seed(2022)
+np.random.seed(2022)
+torch.manual_seed(2022)
 
-train, val, test = generate_seq_feature(
-    data=raw, user_col="user_id", item_col="item_id",
-    time_col="time", item_attribute_cols=["cate_id"]
+save_dir = "./saved/dien_amazon"
+os.makedirs(save_dir, exist_ok=True)
+
+# 1. Load interactions and map encoded item_id to cate_id so each sampled negative has its actual category
+raw_df = pd.read_csv("examples/ranking/data/amazon-electronics/amazon_electronics_sample.csv")
+enc_df = raw_df.copy()
+for col in enc_df.columns:
+    enc_df[col] = LabelEncoder().fit_transform(enc_df[col]) + 1
+
+item2cate = enc_df[["item_id", "cate_id"]].drop_duplicates().set_index("item_id")["cate_id"].to_dict()
+n_users = int(enc_df["user_id"].max())
+n_items = int(enc_df["item_id"].max())
+n_cates = int(enc_df["cate_id"].max())
+
+# 2. Split the positive histories by timestamp, then sample a negative item and its category for each valid history position
+train_df, val_df, test_df = generate_seq_feature(
+    data=raw_df,
+    user_col="user_id",
+    item_col="item_id",
+    time_col="time",
+    item_attribute_cols=["cate_id"],
 )
-```
 
----
+def build_neg_sequences(split_dict: dict) -> tuple[np.ndarray, np.ndarray]:
+    seqs = split_dict["hist_item_id"]  # [N, T], with 0 indicating padding
+    neg_items = np.zeros_like(seqs)
+    neg_cates = np.zeros_like(seqs)
+    for r, row in enumerate(seqs):
+        for t, pos_item in enumerate(row):
+            if pos_item == 0:
+                continue
+            neg_item = pos_item
+            while neg_item == pos_item:
+                neg_item = random.randint(1, n_items)
+            neg_items[r, t] = neg_item
+            neg_cates[r, t] = item2cate.get(neg_item, 1)
+    return neg_items, neg_cates
 
-## 4. Negative Sequence Construction
+splits = []
+for df_part in (train_df, val_df, test_df):
+    d = df_to_dict(df_part)
+    d["neg_hist_item_id"], d["neg_hist_cate_id"] = build_neg_sequences(d)
+    y = d.pop("label")
+    splits.append((d, y))
 
-The main `label` records whether the user clicked the current candidate. The auxiliary task uses a separate `neg_hist_item_id` for each history position. Look up the negative item's category in `item2cate` to keep the item and category paired.
+(train_x, train_y), (val_x, val_y), (test_x, test_y) = splits
 
-```python
-from examples.ranking.run_dien import build_neg_history
-
-train, val, test = df_to_dict(train), df_to_dict(val), df_to_dict(test)
-train_y, val_y, test_y = train.pop("label"), val.pop("label"), test.pop("label")
-
-for split in [train, val, test]:
-    neg_items, neg_cates = build_neg_history(split, "hist_item_id", item2cate, n_items)
-    split["neg_hist_item_id"] = neg_items
-    split["neg_hist_cate_id"] = neg_cates
-```
-
----
-
-## 5. Feature Definition
-
-```python
-from torch_rechub.basic.features import SparseFeature, SequenceFeature
-
+# 3. Declare four feature groups. Both history and neg_history share their corresponding root target_* tables.
 features = [SparseFeature("user_id", vocab_size=n_users + 1, embed_dim=8)]
-
-# padding_idx=0 must be on target_features — they own the embedding tables
 target_features = [
     SparseFeature("target_item_id", vocab_size=n_items + 1, embed_dim=8, padding_idx=0),
     SparseFeature("target_cate_id", vocab_size=n_cates + 1, embed_dim=8, padding_idx=0),
 ]
-
 history_features = [
     SequenceFeature("hist_item_id", vocab_size=n_items + 1, embed_dim=8,
                     pooling="concat", shared_with="target_item_id", padding_idx=0),
@@ -96,23 +109,11 @@ neg_history_features = [
     SequenceFeature("neg_hist_cate_id", vocab_size=n_cates + 1, embed_dim=8,
                     pooling="concat", shared_with="target_cate_id", padding_idx=0),
 ]
-```
 
----
-
-## 6. Model and Training
-
-```python
-import os
-from torch_rechub.models.ranking import DIEN
-from torch_rechub.trainers import CTRTrainer
-from torch_rechub.utils.data import DataGenerator
-
-os.makedirs("./saved/dien", exist_ok=True)
-
-dg = DataGenerator(train, train_y)
+# 4. Build the DataLoaders and DIEN model
+dg = DataGenerator(train_x, train_y)
 train_dl, val_dl, test_dl = dg.generate_dataloader(
-    x_val=val, y_val=val_y, x_test=test, y_test=test_y, batch_size=4096
+    x_val=val_x, y_val=val_y, x_test=test_x, y_test=test_y, batch_size=256
 )
 
 model = DIEN(
@@ -120,42 +121,30 @@ model = DIEN(
     history_features=history_features,
     neg_history_features=neg_history_features,
     target_features=target_features,
-    mlp_params={"dims": [256, 128]},
-    alpha=0.2,
+    mlp_params={"dims": [256, 128], "dropout": 0.2},
+    alpha=0.2,  # Auxiliary loss weight
 )
 
+# 5. Train and evaluate with loss_mode=False
 trainer = CTRTrainer(
     model,
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-3},
-    n_epoch=5,
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+    n_epoch=3,
     earlystop_patience=2,
+    loss_mode=False,  # Required to handle the pair (y_pred, alpha * aux_loss)
     device="cpu",
-    model_path="./saved/dien",
-    loss_mode=False,  # forward returns (prediction, aux_loss)
+    model_path=save_dir,
 )
 trainer.fit(train_dl, val_dl)
-auc = trainer.evaluate(trainer.model, test_dl)
-print(f"Test AUC: {auc:.4f}")
+test_auc = trainer.evaluate(trainer.model, test_dl)
+print(f"DIEN Test ROC-AUC: {test_auc:.4f}")
 ```
 
 ---
 
-## 7. FAQ
+## 3. Tuning and Deployment
 
-### Q1: Core difference between DIEN and DIN?
-DIN weights past actions according to the current candidate. DIEN also updates the user's state in time order and trains intermediate states using the actual next item and a sampled negative.
-
-### Q2: Which feature should the negative history share an embedding with?
-`EmbeddingLayer` registers a feature in `embed_dict` only when `shared_with=None`. The entries in `history_features` already share a `target_*` embedding, so there is no `hist_*` key in `embed_dict`. Set `shared_with` in `neg_history_features` to the same target feature, such as `target_item_id`.
-
-### Q3: Why set `padding_idx=0` on `target_features`?
-`history_features` and `neg_history_features` share the target feature's embedding table. Only setting `padding_idx=0` on the table owner (target feature) makes row 0 a true zero vector protected by `nn.Embedding`.
-
-### Q4: Recommended sequence length?
-The GRU reads one historical interaction at a time. Inspect history lengths in the training data, then compare validation AUC and training time for a few truncation lengths.
-
----
-
-## Full Example
-
-See [examples/ranking/run_dien.py](https://github.com/datawhalechina/torch-rechub/blob/main/examples/ranking/run_dien.py) for a complete runnable script.
+1. **Tune the auxiliary loss weight `alpha`.**
+   The default is `alpha=0.2`. For long, sparse histories, increasing it to between `0.5` and `1.0` can help the item embeddings and interest extraction GRU converge faster. Validation and test AUC use only the main click probability `y_pred`.
+2. **Export to ONNX.**
+   When you call `trainer.export_onnx("dien.onnx")`, `ONNXWrapper` unpacks the `(y_pred, aux_loss)` pair returned by `DIEN.forward` and exports just the main probability tensor, giving the serving system the same prediction interface.

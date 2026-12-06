@@ -1,194 +1,170 @@
 ---
-title: Multi-Task Learning Tutorial
-description: Torch-RecHub multi-task learning tutorial covering Ali-CCP data preparation, MMOE, PLE, and ESMM
+title: Multi-Task Learning
+description: Compare MMoE, PLE, and ESMM for joint click and purchase prediction on an Ali-CCP shopping sample
 ---
 
-# Multi-Task Learning Tutorial
+# Multi-Task Learning
 
-Each Ali-CCP impression records two outcomes: whether the user clicked and whether they purchased. We'll train MMOE and PLE on the same samples and compare their AUCs for each task. Then we'll train ESMM to see how its labels capture the relationship between clicks and purchases. Run the examples from the repository root.
+In e-commerce, a product impression has two closely related outcomes: **whether the user clicks (`click`)** and **whether the user purchases (`purchase`)**. Using the bundled Ali-CCP (Alibaba Click and Conversion Prediction) sample, train and compare **`MMOE`**, **`PLE`**, and **`ESMM`**, which addresses sample selection bias, in the same data pipeline.
 
-## 1. Data Preparation
+Run the following code from the **repository root**.
 
-### 1. Load sample data
+---
+
+## 1. Load Ali-CCP and Build a Feature Factory
+
+The bundled Ali-CCP training, validation, and test samples use consistent integer encodings for categorical features. Concatenate the splits to determine the vocabulary sizes (`vocab_size`), preserve their original boundaries, and create the joint click-and-purchase label `ctcvr_label = click * purchase` for `ESMM`.
 
 ```python
+import os
 import pandas as pd
+import torch
 
+from torch_rechub.basic.features import DenseFeature, SparseFeature
+from torch_rechub.models.multi_task import ESMM, MMOE, PLE
+from torch_rechub.trainers import MTLTrainer
+from torch_rechub.utils.data import DataGenerator
+
+torch.manual_seed(2022)
+
+# 1. Read the pre-split Ali-CCP training, validation, and test samples
 df_train = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_train_sample.csv")
 df_val = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_val_sample.csv")
 df_test = pd.read_csv("examples/ranking/data/ali-ccp/ali_ccp_test_sample.csv")
 
-# These samples share a category encoding and already have train, validation and test splits.
-# For raw business data, fit the vocabulary on the training split.
-train_idx = df_train.shape[0]
-val_idx = train_idx + df_val.shape[0]
+train_end = len(df_train)
+val_end = train_end + len(df_val)
 
-data = pd.concat([df_train, df_val, df_test], axis=0)
-# ctcvr_label is often used in ESMM as the third task: click * conversion
-data.rename(columns={"purchase": "cvr_label", "click": "ctr_label"}, inplace=True)
-data["ctcvr_label"] = data["cvr_label"] * data["ctr_label"]
-```
+data = pd.concat([df_train, df_val, df_test], axis=0, ignore_index=True)
+data["ctcvr_label"] = data["click"] * data["purchase"]
 
-### 2. Build dense and sparse features
-
-```python
-from torch_rechub.basic.features import DenseFeature, SparseFeature
-
-# Ali-CCP is mostly sparse features, with a small number of dense columns.
+# 2. Separate numerical feature columns from categorical ones
+label_all = ["purchase", "click", "ctcvr_label"]
 dense_cols = ["D109_14", "D110_14", "D127_14", "D150_14", "D508", "D509", "D702", "D853"]
-sparse_cols = [
-    col for col in data.columns
-    if col not in dense_cols and col not in ["cvr_label", "ctr_label", "ctcvr_label"]
-]
+sparse_cols = [col for col in data.columns if col not in dense_cols and col not in label_all]
 
-def make_features():
-    return [SparseFeature(col, data[col].max() + 1, embed_dim=4) for col in sparse_cols] + [
-        DenseFeature(col) for col in dense_cols
-    ]
-```
+# Create fresh feature instances so that each model has independent embedding tables
+def build_aliccp_features():
+    sparse_feas = [SparseFeature(col, vocab_size=int(data[col].max()) + 1, embed_dim=4) for col in sparse_cols]
+    dense_feas = [DenseFeature(col) for col in dense_cols]
+    return sparse_feas + dense_feas
 
-### 3. Prepare features and labels for the model
+def build_mtl_dataloaders(feature_cols: list[str], target_cols: list[str], batch_size: int = 256):
+    def to_xy(part: pd.DataFrame):
+        return {c: part[c].to_numpy() for c in feature_cols}, part[target_cols].to_numpy()
 
-`label_cols` determines the output order. We put purchases first and clicks second, so column 0 of `y_train` holds purchase labels and column 1 holds click labels. Read predictions and AUCs in the same order.
-
-```python
-from torch_rechub.utils.data import DataGenerator
-
-def make_loaders(feature_cols, label_cols):
-    def split(part):
-        return {name: part[name].to_numpy() for name in feature_cols}, part[label_cols].to_numpy()
-
-    x_train, y_train = split(data.iloc[:train_idx])
-    x_val, y_val = split(data.iloc[train_idx:val_idx])
-    x_test, y_test = split(data.iloc[val_idx:])
-    return DataGenerator(x_train, y_train).generate_dataloader(
-        x_val=x_val, y_val=y_val, x_test=x_test, y_test=y_test, batch_size=256,
+    x_tr, y_tr = to_xy(data.iloc[:train_end])
+    x_va, y_va = to_xy(data.iloc[train_end:val_end])
+    x_te, y_te = to_xy(data.iloc[val_end:])
+    return DataGenerator(x_tr, y_tr).generate_dataloader(
+        x_val=x_va, y_val=y_va, x_test=x_te, y_test=y_te, batch_size=batch_size
     )
-
-label_cols = ["cvr_label", "ctr_label"]
-train_dl, val_dl, test_dl = make_loaders(sparse_cols + dense_cols, label_cols)
 ```
 
-## 2. MMOE
+---
 
-The two tasks share a pool of expert networks. Each task has a gate that learns how much weight to give each expert's output when predicting a click or a purchase.
+## 2. Compare Two-Task Expert Networks: MMoE and PLE
+
+Keep the labels in the order `["purchase", "click"]`. Column `0` indicates whether the impression produced a purchase, and column `1` indicates whether it produced a click. Enable uncertainty-based loss weighting (`adaptive_params={"method": "uwl"}`) to compare `MMOE`, with multiple gates over shared experts, and `PLE`, with task-specific and shared experts.
 
 ```python
-from torch_rechub.models.multi_task import MMOE
-from torch_rechub.trainers import MTLTrainer
+two_task_labels = ["purchase", "click"]
+train_dl, val_dl, test_dl = build_mtl_dataloaders(sparse_cols + dense_cols, two_task_labels)
 
-# MMOE: shared experts + task-specific gates
-model = MMOE(
-    features=make_features(),
+# 1. Train MMoE
+os.makedirs("./saved/mtl_mmoe", exist_ok=True)
+mmoe_model = MMOE(
+    features=build_aliccp_features(),
     task_types=["classification", "classification"],
     n_expert=8,
-    expert_params={"dims": [16]},
-    tower_params_list=[{"dims": [8]}, {"dims": [8]}],
-)
-```
-
-### Training pattern
-
-```python
-import os
-import torch
-
-torch.manual_seed(2022)
-# MTLTrainer does not create model_path automatically.
-os.makedirs("./saved/mmoe", exist_ok=True)
-
-mtl_trainer = MTLTrainer(
-    model,
-    task_types=["classification", "classification"],
-    optimizer_params={"lr": 1e-3, "weight_decay": 1e-4},
-    n_epoch=5,
-    earlystop_patience=5,
-    device="cpu",  # Change to "cuda:0" for GPU.
-    model_path="./saved/mmoe",
+    expert_params={"dims": [32, 16], "dropout": 0.2, "activation": "relu"},
+    tower_params_list=[{"dims": [16, 8]}, {"dims": [16, 8]}],
 )
 
-mtl_trainer.fit(train_dl, val_dl)
-# evaluate() returns a list whose order matches task_types.
-auc = mtl_trainer.evaluate(mtl_trainer.model, test_dl)
-print(f"Test AUC: {auc}")  # [cvr_auc, ctr_auc]
-```
-
-## 3. PLE
-
-PLE has separate experts for clicks and purchases as well as shared experts. Reuse the DataLoaders above and call `make_features()` again so PLE starts with its own embedding weights.
-
-```python
-from torch_rechub.models.multi_task import PLE
-
-# Give PLE fresh feature objects. Its experts include both shared and task-specific networks.
-model = PLE(
-    features=make_features(),
-    task_types=["classification", "classification"],
-    n_level=1,
-    n_expert_specific=2,
-    n_expert_shared=1,
-    expert_params={"dims": [16]},
-    tower_params_list=[{"dims": [8]}, {"dims": [8]}],
-)
-```
-
-### Adaptive loss weighting (optional)
-
-```python
-# adaptive_params turns on dynamic loss balancing; this example uses UWL.
-os.makedirs("./saved/ple", exist_ok=True)
-
-mtl_trainer = MTLTrainer(
-    model,
+mmoe_trainer = MTLTrainer(
+    mmoe_model,
     task_types=["classification", "classification"],
     optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
     adaptive_params={"method": "uwl"},
-    n_epoch=5,
-    earlystop_patience=5,
+    n_epoch=3,
+    earlystop_taskid=1,                 # Monitor column 1 (CTR AUC) for early stopping, since clicks are more plentiful
     device="cpu",
-    model_path="./saved/ple",
+    model_path="./saved/mtl_mmoe",
+)
+mmoe_trainer.fit(train_dl, val_dl)
+mmoe_purchase_auc, mmoe_ctr_auc = mmoe_trainer.evaluate(mmoe_trainer.model, test_dl)
+print(f"[MMoE] Test Purchase AUC (all impressions): {mmoe_purchase_auc:.4f}, CTR AUC: {mmoe_ctr_auc:.4f}")
+
+# 2. Train PLE with separate task-specific and shared experts
+os.makedirs("./saved/mtl_ple", exist_ok=True)
+ple_model = PLE(
+    features=build_aliccp_features(),
+    task_types=["classification", "classification"],
+    n_level=1,
+    n_expert_specific=2,
+    n_expert_shared=4,
+    expert_params={"dims": [32, 16], "dropout": 0.2, "activation": "relu"},
+    tower_params_list=[{"dims": [16, 8]}, {"dims": [16, 8]}],
 )
 
-mtl_trainer.fit(train_dl, val_dl)
+ple_trainer = MTLTrainer(
+    ple_model,
+    task_types=["classification", "classification"],
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+    adaptive_params={"method": "uwl"},
+    n_epoch=3,
+    earlystop_taskid=1,
+    device="cpu",
+    model_path="./saved/mtl_ple",
+)
+ple_trainer.fit(train_dl, val_dl)
+ple_purchase_auc, ple_ctr_auc = ple_trainer.evaluate(ple_trainer.model, test_dl)
+print(f"[PLE]  Test Purchase AUC (all impressions): {ple_purchase_auc:.4f}, CTR AUC: {ple_ctr_auc:.4f}")
 ```
 
-## 4. ESMM
+---
 
-This example splits the categorical fields into user features and item features. In addition to the purchase and click labels, compute `ctcvr_label`, which is 1 when the impression led to both a click and a purchase. Use the following column order for training, validation and testing.
+## 3. Entire-Space Conversion Modeling with ESMM
+
+`ESMM` divides categorical features into user features and item/context features. Its forward pass always returns three columns in the order **`[cvr, ctr, ctcvr]`**. During training, `MTLTrainer` adds the binary cross-entropy losses for `ctr` (column 1) and `ctcvr` (column 2), both of which have supervision across all impressions. The CVR tower thus learns without fitting labels directly on the biased subset of clicked impressions.
 
 ```python
-from torch_rechub.models.multi_task import ESMM
+# Ali-CCP columns beginning with '1' are user features; the other categorical fields represent items and context
+user_sparse_cols = [col for col in sparse_cols if col.startswith("1")]
+item_sparse_cols = [col for col in sparse_cols if col not in user_sparse_cols]
 
-item_cols = ["129", "205", "206", "207", "210", "216"]
-user_cols = [col for col in sparse_cols if col not in item_cols]
+esmm_labels = ["purchase", "click", "ctcvr_label"]
+esmm_train_dl, esmm_val_dl, esmm_test_dl = build_mtl_dataloaders(sparse_cols, esmm_labels)
 
-user_features = [SparseFeature(col, data[col].max() + 1, embed_dim=16) for col in user_cols]
-item_features = [SparseFeature(col, data[col].max() + 1, embed_dim=16) for col in item_cols]
+user_feas = [SparseFeature(col, vocab_size=int(data[col].max()) + 1, embed_dim=4) for col in user_sparse_cols]
+item_feas = [SparseFeature(col, vocab_size=int(data[col].max()) + 1, embed_dim=4) for col in item_sparse_cols]
 
-label_cols = ["cvr_label", "ctr_label", "ctcvr_label"]
-esmm_train, esmm_val, esmm_test = make_loaders(sparse_cols, label_cols)
-
-model = ESMM(
-    user_features, item_features,
-    cvr_params={"dims": [16, 8]}, ctr_params={"dims": [16, 8]},
+os.makedirs("./saved/mtl_esmm", exist_ok=True)
+esmm_model = ESMM(
+    user_features=user_feas,
+    item_features=item_feas,
+    cvr_params={"dims": [32, 16], "dropout": 0.2, "activation": "relu"},
+    ctr_params={"dims": [32, 16], "dropout": 0.2, "activation": "relu"},
 )
-os.makedirs("./saved/esmm", exist_ok=True)
+
 esmm_trainer = MTLTrainer(
-    model, task_types=["classification"] * 3, n_epoch=2,
-    device="cpu", model_path="./saved/esmm",
+    esmm_model,
+    task_types=["classification", "classification", "classification"],
+    optimizer_params={"lr": 1e-3, "weight_decay": 1e-5},
+    n_epoch=3,
+    earlystop_taskid=2,  # Monitor validation CTCVR AUC in column 2
+    device="cpu",
+    model_path="./saved/mtl_esmm",
 )
-esmm_trainer.fit(esmm_train, esmm_val)
-scores = esmm_trainer.evaluate(esmm_trainer.model, esmm_test)
-print(dict(zip(label_cols, scores)))
+esmm_trainer.fit(esmm_train_dl, esmm_val_dl)
+_, ctr_auc, ctcvr_auc = esmm_trainer.evaluate(esmm_trainer.model, esmm_test_dl)
+print(f"[ESMM] Test CTR AUC: {ctr_auc:.4f}, CTCVR AUC: {ctcvr_auc:.4f}")
 ```
 
-For example, a click without a purchase gives `[0, 1, 0]`. The model outputs CVR, CTR and CTCVR in that order. The loss uses CTR and CTCVR, and evaluation returns three scores in the same order as the columns.
+This example reports CTR and CTCVR AUC across all impressions. For post-click CVR, select test examples with `click == 1` and calculate AUC using the `purchase` label and column 0 of the model output.
 
-## 5. How do I read the evaluation results?
+## In-Depth Tutorials
 
-For MMOE and PLE, `evaluate()` returns purchase AUC first and click AUC second. The bundled validation and test sets each contain 50 rows and just one purchase. Moving that one row up or down the ranking can change purchase AUC substantially. Check the positive counts for each task before comparing models on your own data.
-
-To change the number or depth of the experts, see the individual model tutorials.
-
-- [MMOE tutorial](/tutorials/models/multi_task/mmoe)
-- [PLE tutorial](/tutorials/models/multi_task/ple)
+- [Multi-gate Mixture-of-Experts](/tutorials/models/multi_task/mmoe) configures the number of experts and the gates for two binary Census-Income tasks: income and marital status.
+- [Progressive Layered Extraction](/tutorials/models/multi_task/ple) tunes a multi-layer CGC architecture and compares its effect on negative transfer.
+- [Multi-Task Models](/models/mtl) describes the mathematics and parameter constraints for the full model catalog, including `SharedBottom` and `AITM`.

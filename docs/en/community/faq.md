@@ -1,51 +1,73 @@
 ---
-title: Frequently asked questions
-description: Answers to common questions about training and troubleshooting Torch-RecHub
+title: Frequently Asked Questions
+description: Troubleshoot Torch-RecHub installation, working directories, sample metrics, and shared feature embeddings
 ---
 
-# Frequently asked questions
+# Frequently Asked Questions
 
-## Is a TensorFlow version planned?
+## 1. Installation and Compiled Dependencies
 
-Torch-RecHub uses PyTorch. There are currently no plans for a TensorFlow version.
+### 1. How do I fix `Microsoft Visual C++ 14.0 or greater is required` when installing `annoy` on Windows?
 
-## Why is the example AUC low or unstable?
-
-The bundled datasets are small samples. Changing just a few validation records can noticeably change the AUC. On a first run, check that training finishes and produces predictions. To compare two models, use a full dataset and the same training, validation and test splits for both. [Ranking datasets](https://github.com/datawhalechina/torch-rechub/tree/main/examples/ranking) · [Retrieval datasets](https://github.com/datawhalechina/torch-rechub/tree/main/examples/matching)
-
-## What if Annoy fails to install on Windows?
-
-Install the Annoy extra in the Python environment you are using.
+`annoy` includes a C++ extension. When PyPI does not have a prebuilt wheel for your Python minor version, `pip` falls back to building from source.
 
 ```bash
 python -m pip install "torch-rechub[annoy]"
 ```
 
-If no wheel is available for your Python version, pip builds Annoy from source. If you see `Microsoft Visual C++ 14.0 or greater is required`, install Microsoft C++ Build Tools, reopen the terminal and rerun the command. [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+![Annoy installation on Windows fails when the C++ toolchain is missing](/img/win_install_annoy_error.png "Annoy build environment error")
 
-![Missing C++ build tools when installing Annoy](/img/win_install_annoy_error.png "Annoy build error on Windows")
+**Two options:**
+1. Download [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), select the **Desktop development with C++** workload, then restart your terminal and try again.
+2. Alternatively, use the **Faiss** backend, which provides prebuilt binaries for multiple platforms. Install it with `pip install "torch-rechub[faiss]"` and use the same interface through `builder_factory("faiss", ...)`.
 
-## What do I need to install for Annoy alone?
+### 2. Do I need an external database for local vector search?
 
-The installation command above is enough. `builder_factory("annoy", d=64)` uses a local index. A server connection is required only if you choose Milvus.
+No. `Annoy` and `Faiss` run locally in the process and can store indexes as files. Install the corresponding Python package to use them. Only `builder_factory("milvus", ...)` needs a connection to a running Milvus server.
 
-## Why does fit() report a missing model directory?
+### 3. Is there a TensorFlow version?
 
-With `CTRTrainer`, `MatchTrainer` or `MTLTrainer`, create the directory named by `model_path` before training. This example saves a ranker under `saved/deepfm`.
+Torch-RecHub focuses on PyTorch (currently `PyTorch >= 2.6` with CUDA, ROCm, or Ascend NPU backends). There are no plans for a TensorFlow version.
+
+---
+
+## 2. Running Scripts and Training
+
+### 4. Why does `trainer.fit()` report that the `model_path` directory does not exist?
+
+When the validation metric reaches a new best, `CTRTrainer` and `MatchTrainer` save weights as `model.pth`. `MTLTrainer` saves `model_{mode}_{seed}.pth`, which defaults to `model_base_0.pth`. These files go under `model_path`, which defaults to `./`. Create a custom directory before training:
 
 ```python
 import os
 from torch_rechub.trainers import CTRTrainer
 
-os.makedirs("saved/deepfm", exist_ok=True)
-trainer = CTRTrainer(model, model_path="saved/deepfm")
-trainer.fit(train_dataloader, val_dataloader)
+save_dir = "./saved/deepfm"
+os.makedirs(save_dir, exist_ok=True)
+trainer = CTRTrainer(model, model_path=save_dir)
+trainer.fit(train_dl, val_dl)
 ```
 
-## Why does an example fail to find its data when I run it from another directory?
+### 5. Why does a script under `examples/` fail to find its CSV file?
 
-Some scripts use relative paths such as `./data/...`. Python resolves these from the working directory where you launched the command. For a ranking example, switch to `examples/ranking` first. If the script accepts `--dataset_path`, you can also supply an absolute path.
+Some standalone command-line scripts use paths relative to their example subdirectory, such as `./data/criteo/criteo_sample.csv`. Start them from that directory, or set the data location explicitly with `--dataset_path`:
 
-## Can multiple models use the same feature objects?
+```bash
+cd examples/ranking
+uv run python run_criteo.py --model_name deepfm --device cpu
+```
 
-Two independent models can read the same `item_id` column. Create a fresh `SparseFeature` or `SequenceFeature` for each model. Passing the same feature object twice gives both models the same embedding table. To share a table intentionally between historical and target items within one model, use `shared_with` to name the item feature. [Features and embedding tables](/core/features#feature-instances-and-embedding-ownership)
+The code blocks in the documentation use paths relative to the **repository root**. Start Python or Jupyter there when running a tutorial.
+
+---
+
+## 3. Model Performance and Feature Configuration
+
+### 6. Why is test AUC low or sensitive to the random seed on the bundled examples?
+
+The bundled `*_sample.csv` files, such as `criteo_sample.csv` with just over a hundred rows, let you **verify the pipeline and tensor shapes in seconds**. The validation and test sets are very small. A difference of a few positive or negative examples can produce a large change in AUC. To estimate model performance or compare models, use the full public dataset with a fixed splitting protocol. See [Benchmarks](/tools/benchmark).
+
+### 7. Can I reuse the same `Feature` objects when comparing models?
+
+**No.** `SparseFeature` and `SequenceFeature` cache the `nn.Embedding` layer on the instance when the model is first built. If you pass the same list to model A and then model B, model B reuses the embedding table updated by A's training. This compromises the comparison.
+
+Use a factory function that returns new `Feature` instances for each model. To share an embedding table between the history and candidate fields **within one model**, declare `shared_with`. See [Feature Definitions: Feature Instances and Embedding Ownership](/core/features#feature-instances-and-embedding-ownership).

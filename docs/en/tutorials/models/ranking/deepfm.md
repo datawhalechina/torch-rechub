@@ -5,6 +5,8 @@ description: Predict ad clicks with DeepFM and check FM embedding dimensions and
 
 # DeepFM Tutorial
 
+The [tabular ranking tutorial](/tutorials/ctr#_1-tabular-ranking-compare-deepfm-widedeep-and-dcn) now compares DeepFM, WideDeep, and DCN on the same Criteo split. See the [DeepFM model reference](/models/ranking#_2-deepfm) for the FM and deep branch inputs.
+
 ## 1. Model Overview and Use Cases
 
 DeepFM predicts a click probability for each ad impression. This example passes Criteo's categorical fields to both an FM and a multilayer network. The FM scores pairwise interactions, while the multilayer network can combine the categorical and continuous fields in more complex ways.

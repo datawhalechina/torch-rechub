@@ -1,462 +1,225 @@
 ---
-title: Vector indexes
-description: Build an index of item embeddings and query it with user embeddings
+title: Vector indexing
+description: Compare Faiss, Annoy, and Milvus, choose a distance metric, and evaluate retrieval using the shared ANN index interface
 ---
 
-# Vector indexes
+# Vector indexing
 
-A two-tower model produces one vector per item. To find candidates for a user, query the index with the user's vector and retrieve the nearest items. Annoy, Faiss and Milvus all use `from_embeddings` to build the index and `query` to search it. They differ in where they run and how you save the index.
+After training a two-tower or multi-interest model, build an **approximate nearest neighbor (ANN)** index over the candidate item vectors. `torch_rechub.serving` exposes **Faiss**, **Annoy**, and **Milvus** through a common builder and indexer context-manager interface. The same queries work for offline retrieval evaluation and online service prototypes.
 
-![Build an item index and map the returned row numbers back to original movie IDs](/img/diagrams/en/vector_index_builder_indexer.svg)
+![Build an index from the item tower's embedding matrix and map the returned row numbers back to the original item IDs](/img/diagrams/en/vector_index_builder_indexer.svg)
 
-## Installation
+---
 
-The first example uses Faiss. In your current Python environment, run `pip install "torch-rechub[faiss]"`. For Annoy or Milvus, use the corresponding extra in the sections below.
+## Choose a retrieval backend
 
-## Quick start
+| Backend | Optional extra | Storage and runtime | Index types | Distance metrics | Typical use |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Faiss** | `faiss` | In-process, in-memory index. Use `.save()` to serialize it to one file. | `"Flat"`, `"HNSW"`, `"IVF"` | `"IP"` (inner product), `"L2"` | Exact search baselines with `Flat`; high-throughput, single-machine retrieval over millions or tens of millions of items |
+| **Annoy** | `annoy` | Static file index built from random projection trees, with `mmap` for sharing pages across processes | Forest of random projection trees (`n_trees`) | `"angular"`, `"dot"`, `"euclidean"` | Lightweight services with a relatively static catalog and multiple workers sharing a read-only local index |
+| **Milvus** | `milvus` | Standalone distributed vector database service with a client-server architecture | `"FLAT"`, `"HNSW"`, `"IVF_FLAT"` | `"COSINE"`, `"IP"`, `"L2"` | Testing integration with a vector database for real-time insertion, updates, deletion, search, and horizontal scaling |
 
-Start with random 64-dimensional vectors for 1,000 items and 10 users. Each user requests 10 candidates, so both `ids` and `scores` have shape `[10, 10]`. For real retrieval, replace the random inputs with vectors from the item and user towers.
+::: warning Distance metrics and score ordering
+The second tensor returned by `indexer.query(user_embeddings, top_k)` depends on the metric. Column 0 contains the closest candidate regardless of the metric's sort order.
+- **Similarity (larger is closer).** Faiss `"IP"`, Annoy `"dot"`, and Milvus `"IP"` and `"COSINE"`. For L2-normalized tower embeddings such as those from `DSSM`, `YoutubeDNN`, and `MIND`, inner product equals cosine similarity.
+- **Distance (smaller is closer).** Faiss and Milvus `"L2"` return squared Euclidean distance. Annoy supports `"angular"` and `"euclidean"`. When merging retrieval channels for reranking, account for the direction of each score before adding them together.
+:::
+
+---
+
+## The builder and indexer interface
+
+Create any backend with the factory function `builder_factory(backend, **config)`.
+1. The `builder` holds the index parameters and distance metric.
+2. Enter `with builder.from_embeddings(item_embeddings) as indexer:` to get a ready-to-query `BaseIndexer`. Use `builder.from_index_file(path)` to open an index from disk.
+3. Call `ids, scores = indexer.query(user_embeddings, top_k=K)` to query a batch.
 
 ```python
 import torch
 from torch_rechub.serving import builder_factory
 
-# Prepare the embeddings.
-item_embeddings = torch.randn(1000, 64, dtype=torch.float32)  # 1,000 items, 64 dimensions
-user_embeddings = torch.randn(10, 64, dtype=torch.float32)    # 10 users, 64 dimensions
+# Generate 64-dimensional vectors for 1,000 candidate items and 10 query users
+item_embeddings = torch.nn.functional.normalize(torch.randn(1000, 64), p=2, dim=1)
+user_embeddings = torch.nn.functional.normalize(torch.randn(10, 64), p=2, dim=1)
 
-# Choose the backend and build an index.
-builder = builder_factory("faiss", index_type="Flat", metric="L2")
+builder = builder_factory("faiss", index_type="Flat", metric="IP")
 
+# Build the index, query the top 10 for each user, and save it locally
 with builder.from_embeddings(item_embeddings) as indexer:
-    # Retrieve the top K candidates.
-    ids, scores = indexer.query(user_embeddings, top_k=10)
-    # IDs are vector row numbers. Save an item ID table in the same order as item_embeddings.
-    # Save the index.
-    indexer.save("item.index")
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
+    indexer.save("item_flat.index")
 
-# Reload the existing index.
-with builder.from_index_file("item.index") as indexer:
-    ids, scores = indexer.query(user_embeddings, top_k=10)
+# Reload the index and query it directly
+with builder.from_index_file("item_flat.index") as indexer:
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
 ```
 
-`ids[0]` contains the candidate row numbers for the first user. For example, row number 7 selects the eighth row you passed in `item_embeddings`. When you save the index, also save an ordered item ID table so you can convert the row numbers back to original IDs. [Recover movie IDs from search results](/serving/demo)
+::: info Map index rows to original item IDs
+Valid entries in the `row_ids` tensor returned by `indexer.query` (shape `(n_users, top_k)`, dtype `int64`) are **zero-based row numbers** in `item_embeddings`; for example, `7` refers to `item_embeddings[7]`. Save the original item IDs in the same order alongside the index. Faiss pads results with `-1` if it finds fewer than `top_k` candidates. Filter those rows before looking up IDs. See [Verify inference and retrieval end to end](/serving/demo).
+:::
 
-With Faiss and L2, `scores` contains squared Euclidean distances. Smaller values indicate closer items. With inner product (`IP`) or cosine similarity (`COSINE`), larger scores indicate greater similarity.
+---
 
-## How the interface works
+## Backend parameters and examples
 
-### Builders and indexers
+### 1. Faiss
 
-Configure the backend, dimension and distance metric on the `builder`. Open an index with `builder.from_embeddings(...)` and call `indexer.query(...)` inside the `with` block. Annoy and Faiss can save that index to a file and reopen it with `from_index_file(...)` in a later run.
+Install with `pip install "torch-rechub[faiss]"` or `uv sync --extra faiss`.
 
-### Factory function
+| Parameter | Type | Default | Index type | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `index_type` | `str` | `"Flat"` | All | `"Flat"` (exact exhaustive search), `"HNSW"` (hierarchical navigable small-world graph), or `"IVF"` (inverted file index) |
+| `metric` | `str` | `"L2"` | All | `"L2"` (squared Euclidean distance) or `"IP"` (inner product, recommended for L2-normalized vectors) |
+| `m` | `int` | `32` | `"HNSW"` only | Maximum number of neighbor connections per node. A larger value improves recall and uses more memory. |
+| `efSearch` | `int \| None` | `None` | `"HNSW"` only | Size of the candidate queue explored during search. A larger value trades latency for accuracy. |
+| `nlists` | `int` | `100` | `"IVF"` only | Number of coarse clusters, typically $\sqrt{N} \sim 4\sqrt{N}$. The training set must contain at least as many samples as clusters. |
+| `nprobe` | `int \| None` | `None` | `"IVF"` only | Number of nearby clusters scanned at query time. Adjust to trade recall against latency. |
 
 ```python
 from torch_rechub.serving import builder_factory
 
-builder = builder_factory(model, **builder_config)
-```
-
-| Parameter | Type | Description |
-| ------------------ | ------ | ------------------------------------------------ |
-| `model` | `str` | Backend name, one of `"annoy"`, `"faiss"` or `"milvus"` |
-| `**builder_config` | `dict` | Options passed to the chosen builder |
-
----
-
-## Annoy
-
-Annoy is a good fit when you build the index in advance and deploy it as a local file. Annoy memory-maps the file when it loads it. [Annoy project](https://github.com/spotify/annoy)
-
-### Backend dependency
-
-```bash
-pip install "torch-rechub[annoy]"
-```
-
-Annoy contains a C++ extension. If a prebuilt package is unavailable for your platform, install GCC or Clang on Linux or macOS, or Visual Studio Build Tools on Windows. [Windows installation FAQ](/community/faq)
-
-### Parameters
-
-```python
-builder = builder_factory(
-    "annoy",
-    d=64,                    # Vector dimension (required)
-    metric="angular",        # Distance metric
-    n_trees=10,              # Number of trees
-    threads=-1,              # Build threads
-    searchk=-1,              # Nodes to inspect per search
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| --------- | ----- | ----------- | --------------------------------------------------------------------- |
-| `d` | `int` | Required | Vector dimension |
-| `metric` | `str` | `"angular"` | Use `"angular"` for angular distance, `"euclidean"` for Euclidean distance, or `"dot"` for dot product |
-| `n_trees` | `int` | `10` | Trees to build. More trees can improve recall but take longer to build. |
-| `threads` | `int` | `-1` | Build threads. Use `-1` for all available cores. |
-| `searchk` | `int` | `-1` | Nodes inspected per query. The default `-1` uses `n_trees * top_k`. |
-
-### Example
-
-```python
-import torch
-from torch_rechub.serving import builder_factory
-
-item_embeddings = torch.randn(1000, 64, dtype=torch.float32)
-user_embeddings = torch.randn(10, 64, dtype=torch.float32)
-
-# With angular distance, smaller values indicate more similar items.
-builder = builder_factory(
-    "annoy",
-    d=64,
-    metric="angular",
-    n_trees=50,
-    searchk=100,
-)
-
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=10)
-    indexer.save("annoy.index")
-
-print(f"Candidate item rows: {ids}")
-print(f"Distances: {distances}")
-```
-
----
-
-## FAISS
-
-Faiss supports exact search and approximate indexes that visit fewer candidates at query time. Torch-RecHub's `FaissBuilder` builds and queries indexes on the CPU. [Faiss project](https://github.com/facebookresearch/faiss)
-
-### Backend dependency
-
-```bash
-pip install "torch-rechub[faiss]"
-```
-
-### Index types
-
-| Index | Search method | When to try it |
-| --- | --- | --- |
-| `Flat` | Compare all item vectors | Establish exact results as a reference when measuring recall |
-| `HNSW` | Visit neighbors in a graph | Reduce query time when the graph fits in memory |
-| `IVF` | Cluster item vectors and search selected clusters | Search a larger catalog and tune the search range with `nprobe` |
-
-### Parameters
-
-#### Flat index
-
-```python
-builder = builder_factory(
-    "faiss",
-    index_type="Flat",       # Index type
-    metric="L2",             # Distance metric
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| ------------ | ----- | -------- | -------------------------------------------- |
-| `index_type` | `str` | `"Flat"` | Index type |
-| `metric` | `str` | `"L2"` | Use `"L2"` for Euclidean distance or `"IP"` for inner product |
-
-#### HNSW index
-
-```python
-builder = builder_factory(
+# Example HNSW graph index
+hnsw_builder = builder_factory(
     "faiss",
     index_type="HNSW",
-    metric="L2",
-    m=32,                    # Maximum neighbors per node
-    efSearch=50,             # Candidate nodes considered during search
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| ---------- | ----- | ------ | -------------------------------------- |
-| `m` | `int` | `32` | Maximum neighbors per node. Larger values can improve recall. |
-| `efSearch` | `int` | `None` | Candidate nodes considered during search. Larger values trade query speed for recall. |
-
-#### IVF index
-
-```python
-builder = builder_factory(
-    "faiss",
-    index_type="IVF",
-    metric="L2",
-    nlists=100,              # Number of cluster centers
-    nprobe=10,               # Clusters visited per query
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| -------- | ----- | ------ | --------------------------------------------- |
-| `nlists` | `int` | `100` | Number of cluster centers. A starting range is `sqrt(n)` to `4*sqrt(n)` for `n` items. |
-| `nprobe` | `int` | `None` | Number of clusters to visit. Larger values can improve recall at the cost of query time. |
-
-### Example
-
-```python
-import torch
-from torch_rechub.serving import builder_factory
-
-item_embeddings = torch.randn(10000, 128, dtype=torch.float32)
-user_embeddings = torch.randn(100, 128, dtype=torch.float32)
-
-# Build an HNSW index.
-builder = builder_factory(
-    "faiss",
-    index_type="HNSW",
-    metric="IP",  # Inner product for normalized vectors
+    metric="IP",
     m=32,
     efSearch=64,
 )
 
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=20)
-    indexer.save("faiss_hnsw.index")
+# Example IVF inverted file index
+ivf_builder = builder_factory(
+    "faiss",
+    index_type="IVF",
+    metric="IP",
+    nlists=100,
+    nprobe=10,
+)
 ```
 
 ---
 
-## Milvus
+### 2. Annoy
 
-If you have a running Milvus service, use the same `query` interface to try a server-side index. The example creates a temporary collection and deletes it when the `with` block ends. [Milvus project](https://milvus.io/)
+Install with `pip install "torch-rechub[annoy]"`. If no prebuilt package is available on Windows and the C++ build fails, see the [FAQ](/community/faq) for Visual C++ Build Tools.
 
-### Client dependency and server setup
-
-```bash
-pip install "torch-rechub[milvus]"
-```
-
-The command above installs the Python client. If you do not have a server yet, start Milvus Standalone and check the connection before running the query example. [Milvus Standalone installation with Docker](https://milvus.io/docs/install_standalone-docker.md)
-
-### Index types
-
-| Index type | Search method | When to try it |
-| ---------- | ------------ | -------------------- |
-| `FLAT` | Exhaustive search | Exact results on small datasets |
-| `HNSW` | Graph-based index | High recall on medium-sized datasets |
-| `IVF_FLAT` | Inverted-file index | Larger datasets |
-
-### Parameters
-
-#### FLAT index
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `d` | `int` | Required | Vector dimension. Must match `embeddings.shape[1]`. |
+| `metric` | `str` | `"angular"` | `"angular"` (angular distance), `"euclidean"` (Euclidean distance), or `"dot"` (inner product) |
+| `n_trees` | `int` | `10` | Number of random projection trees. More trees improve recall but increase index size and build time. |
+| `threads` | `int` | `-1` | Number of build threads. `-1` uses all available CPU cores. |
+| `searchk` | `int` | `-1` | Maximum number of tree nodes to inspect per query. `-1` uses the default `n_trees * top_k`. |
 
 ```python
-builder = builder_factory(
-    "milvus",
-    d=64,                    # Vector dimension (required)
-    index_type="FLAT",
-    metric="COSINE",         # Default metric
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| -------- | ----- | ------ | ------------------------------------ |
-| `d` | `int` | Required | Vector dimension |
-| `metric` | `str` | `"COSINE"` | Metric, one of `"L2"`, `"IP"` or `"COSINE"` |
-
-#### HNSW index
-
-```python
-builder = builder_factory(
-    "milvus",
-    d=64,
-    index_type="HNSW",
-    metric="COSINE",
-    m=30,                    # Maximum neighbors per node
-    ef=50,                   # Candidate nodes considered during search
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| ---- | ----- | ------ | -------------------- |
-| `m` | `int` | `30` | Maximum neighbors per node |
-| `ef` | `int` | `None` | Candidate nodes considered during search |
-
-#### IVF_FLAT index
-
-```python
-builder = builder_factory(
-    "milvus",
-    d=64,
-    index_type="IVF_FLAT",
-    metric="IP",
-    nlist=128,               # Number of cluster centers
-    nprobe=16,               # Clusters visited per query
-)
-```
-
-| Parameter | Type | Default | Meaning |
-| -------- | ----- | ------ | ------------------ |
-| `nlist` | `int` | `128` | Number of cluster centers |
-| `nprobe` | `int` | `None` | Clusters visited per query |
-
-### Example
-
-```python
-import torch
 from torch_rechub.serving import builder_factory
 
-item_embeddings = torch.randn(10000, 64, dtype=torch.float32)
-user_embeddings = torch.randn(100, 64, dtype=torch.float32)
+annoy_builder = builder_factory(
+    "annoy",
+    d=64,
+    metric="angular",
+    n_trees=50,
+    searchk=200,
+)
 
-# Build an HNSW index on Milvus.
-builder = builder_factory(
+with annoy_builder.from_embeddings(item_embeddings) as indexer:
+    row_ids, distances = indexer.query(user_embeddings, top_k=10)
+    indexer.save("movies.ann")
+```
+
+---
+
+### 3. Milvus
+
+Install the client with `pip install "torch-rechub[milvus]"`. Start a reachable local or remote Milvus Standalone or Cluster instance first. The default address is `localhost:19530`. See the [Milvus deployment guide](https://milvus.io/docs/install_standalone-docker.md).
+
+::: info Temporary collection lifetime
+`MilvusBuilder.from_embeddings` is designed for offline evaluation and integration testing. Entering the `with` block creates a temporary collection with a random UUID suffix, inserts the vectors, and builds the index. **Leaving the block calls `collection.drop()` and disconnects.** The Milvus backend therefore has no local-file `.save()` or `.from_index_file()`. Manage long-lived production collections separately with the `pymilvus` client.
+:::
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `d` | `int` | Required | Vector dimension |
+| `index_type` | `str` | `"FLAT"` | `"FLAT"`, `"HNSW"`, or `"IVF_FLAT"` |
+| `metric` | `str` | `"COSINE"` | `"COSINE"`, `"IP"`, or `"L2"` |
+| `m` / `ef` | `int` / `int \| None` | `30` / `None` | Maximum neighbor connections and search candidate depth for `"HNSW"` |
+| `nlist` / `nprobe` | `int` / `int \| None` | `128` / `None` | Number of coarse clusters and number of clusters to probe for `"IVF_FLAT"` |
+| `host` / `port` / `name` | `str` / `int` / `str` | `"localhost"` / `19530` / `"rechub"` | Milvus server address, port, and connection alias |
+
+```python
+from torch_rechub.serving import builder_factory
+
+milvus_builder = builder_factory(
     "milvus",
     d=64,
     index_type="HNSW",
     metric="COSINE",
     m=32,
     ef=64,
+    host="localhost",
+    port=19530,
 )
 
-with builder.from_embeddings(item_embeddings) as indexer:
-    ids, distances = indexer.query(user_embeddings, top_k=10)
-    # This backend does not support saving the index to a local file.
+with milvus_builder.from_embeddings(item_embeddings) as indexer:
+    row_ids, scores = indexer.query(user_embeddings, top_k=10)
 ```
-
-If you need to query the same collection later, create it and manage its lifetime with the Milvus client. This wrapper does not implement `save()` or `from_index_file()` for Milvus.
 
 ---
 
-## Evaluate a retrieval model
+## Evaluate retrieval over the full catalog
 
-Query the item index with the test users' vectors, map candidate rows back to original item IDs, then compare them with held-out interactions. Here each user has one vector. The input user table and item table must each follow the same row order as their respective embeddings. For MIND or ComiRec, query each interest vector separately, then merge the candidates for that user. [MIND multi-interest retrieval](/tutorials/models/matching/mind)
+This evaluation function queries any ANN backend with embeddings from a two-tower model, recovers the original IDs, and uses `topk_metrics` to compute `Recall@K` and `NDCG@K`. For multi-interest models such as `MIND` or `ComiRec`, query each of a user's $K$ interest vectors, then merge and deduplicate the results. See the [MIND tutorial](/tutorials/models/matching/mind).
 
 ```python
 import collections
 import numpy as np
 import pandas as pd
 import torch
-from torch_rechub.serving import builder_factory
 from torch_rechub.basic.metric import topk_metrics
+from torch_rechub.serving import builder_factory
 
-def match_evaluation(
+def evaluate_ann_retrieval(
     user_embedding: torch.Tensor,
     item_embedding: torch.Tensor,
     test_user: dict,
     all_item: dict,
-    user_col: str = 'user_id',
-    item_col: str = 'item_id',
-    raw_id_maps: str = "./raw_id_maps.npy",
+    user_col: str = "user_id",
+    item_col: str = "movie_id",
+    raw_id_maps_path: str = "./raw_id_maps.npy",
     topk: int = 10,
     backend: str = "faiss",
     **backend_kwargs,
-):
-    """
-    Evaluate retrieval using a vector index.
-
-    Args:
-        user_embedding: User vectors (n_users, dim).
-        item_embedding: Item vectors (n_items, dim).
-        test_user: Test user data dictionary.
-        all_item: Full item catalog dictionary.
-        user_col: User ID column name.
-        item_col: Item ID column name.
-        raw_id_maps: Path to the ID mapping file.
-        topk: Number of candidates to retrieve.
-        backend: Search backend ("annoy", "faiss", "milvus").
-        **backend_kwargs: Additional arguments for builder_factory.
-
-    Returns:
-        Dictionary of retrieval metrics.
-    """
-    print(f"Using {backend} to evaluate retrieval")
-
-    # 1. Configure the index builder.
+) -> dict:
     dim = item_embedding.shape[1]
-
-    if backend == "annoy":
-        config = {"d": dim, "n_trees": 10}
-    elif backend == "faiss":
-        config = {"index_type": "Flat", "metric": "L2"}
-    elif backend == "milvus":
-        config = {"d": dim, "index_type": "FLAT", "metric": "L2"}
-    else:
+    defaults = {
+        "faiss": {"index_type": "Flat", "metric": "IP"},
+        "annoy": {"d": dim, "metric": "angular", "n_trees": 20},
+        "milvus": {"d": dim, "index_type": "FLAT", "metric": "IP"},
+    }
+    if backend not in defaults:
         raise ValueError(f"Unsupported backend: {backend}")
-    # Caller options override defaults without repeating a keyword such as index_type.
-    config.update(backend_kwargs)
+
+    config = {**defaults[backend], **backend_kwargs}
     builder = builder_factory(backend, **config)
 
-    # 2. Move vectors to the CPU.
-    item_embedding = item_embedding.cpu().float()
-    user_embedding = user_embedding.cpu().float()
+    user_emb_cpu = user_embedding.detach().cpu().float()
+    item_emb_cpu = item_embedding.detach().cpu().float()
+    user_map, item_map = np.load(raw_id_maps_path, allow_pickle=True)
 
-    # 3. Load the original ID mappings.
-    user_map, item_map = np.load(raw_id_maps, allow_pickle=True)
+    # 1. Build the index and map each returned row number to the original item_id
+    pred_dict = {}
+    with builder.from_embeddings(item_emb_cpu) as indexer:
+        row_ids, _ = indexer.query(user_emb_cpu, top_k=topk)
+        for i, enc_uid in enumerate(test_user[user_col]):
+            rows = row_ids[i].numpy()
+            enc_item_ids = all_item[item_col][rows[rows >= 0]]
+            pred_dict[user_map[enc_uid]] = [item_map[iid] for iid in enc_item_ids]
 
-    # 4. Build and query the index.
-    match_res = collections.defaultdict(dict)
-
-    with builder.from_embeddings(item_embedding) as indexer:
-        ids, distances = indexer.query(user_embedding, topk)
-        ids_np = ids.numpy()
-
-        for i, user_id in enumerate(test_user[user_col]):
-            items_idx = ids_np[i]
-            predicted_item_ids = all_item[item_col][items_idx]
-            match_res[user_map[user_id]] = np.vectorize(item_map.get)(predicted_item_ids)
-
-    # 5. Collect held-out items for each user.
-    data = pd.DataFrame({user_col: test_user[user_col], item_col: test_user[item_col]})
-    data[user_col] = data[user_col].map(user_map)
-    data[item_col] = data[item_col].map(item_map)
-    user_pos_item = data.groupby(user_col).agg(list).reset_index()
-    ground_truth = dict(zip(user_pos_item[user_col], user_pos_item[item_col]))
-
-    # 6. Compute retrieval metrics.
-    out = topk_metrics(y_true=ground_truth, y_pred=match_res, topKs=[topk])
-    return out
-
-
-# Example call
-# result = match_evaluation(
-#     user_embedding, item_embedding, test_user, all_item,
-#     topk=10, backend="faiss", index_type="HNSW", m=32
-# )
+    # 2. Collect the test interactions by user and compute top-K metrics
+    gt_df = pd.DataFrame({
+        user_col: pd.Series(test_user[user_col]).map(user_map),
+        item_col: pd.Series(test_user[item_col]).map(item_map),
+    })
+    ground_truth = gt_df.groupby(user_col)[item_col].apply(list).to_dict()
+    return topk_metrics(y_true=ground_truth, y_pred=pred_dict, topKs=[topk])
 ```
-
----
-
-## Choose a backend
-
-Annoy and Faiss both support `save()` for a local index. The MovieLens tutorial shows an Annoy example from indexing to querying. Use Faiss if you want an exact reference or want to compare HNSW and IVF. If you already run Milvus, use the wrapper's temporary collection for offline evaluation and manage long-lived collections in your own service. [Retrieve original movie IDs](/serving/demo)
-
-## API reference
-
-### BaseBuilder
-
-```python
-class BaseBuilder(abc.ABC):
-    def from_embeddings(self, embeddings: torch.Tensor) -> ContextManager[BaseIndexer]:
-        """Build an index from embeddings."""
-
-    def from_index_file(self, index_file: FilePath) -> ContextManager[BaseIndexer]:
-        """Load an index from a file."""
-```
-
-### BaseIndexer
-
-```python
-class BaseIndexer(abc.ABC):
-    def query(self, embeddings: torch.Tensor, top_k: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """
-        Query the nearest neighbors.
-
-        Args:
-            embeddings: Query vectors (n, d).
-            top_k: Number of neighbors per query.
-
-        Returns:
-            ids: Neighbor IDs (n, top_k).
-            distances: Distances (n, top_k).
-        """
-
-    def save(self, file_path: FilePath) -> None:
-        """Save the index to a file."""
-```
-
-Annoy and Faiss implement `from_index_file()` and `save()`. On the Milvus backend, these methods raise `NotImplementedError`.
