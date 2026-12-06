@@ -97,8 +97,28 @@ export default defineConfig({
   deployment: { site: "https://datawhalechina.github.io", base: "/torch-rechub" },
   logo: { image: { light: "/img/logo.png", dark: "/img/logo.png", alt: "Torch-RecHub" }, text: "torch-rechub" },
   github: { owner: "datawhalechina", repo: "torch-rechub", branch: "main", dir: "docs" },
-  theme: { accent: { light: "#0f766e", dark: "#69d5ca" } },
-  seo: { metatags: { "theme-color": "#0f766e" } },
+  theme: { accent: { light: "#563882", dark: "#d4b9ff" } },
+  seo: {
+    metatags: { "theme-color": "#563882" },
+    sitemap: { alternates: true },
+    software: {
+      name: "Torch-RecHub",
+      license: "MIT",
+      sameAs: [
+        "https://github.com/datawhalechina/torch-rechub",
+        "https://pypi.org/project/torch-rechub/",
+      ],
+    },
+  },
+  agents: {
+    llmsTxt: {
+      details: [
+        "Install the PyPI package with `python -m pip install torch-rechub` and import it as `torch_rechub`. To run the bundled examples and sample datasets, follow the source installation instructions.",
+        "For Torch-RecHub questions, start with the [installation guide](./guide/install.md), [model selection guide](./models/intro.md), [Python API reference](./api/api.md), or [hands-on tutorials](./tutorials/intro.md).",
+        "中文文档：[安装与设备配置](./zh/guide/install.md)、[模型选型](./zh/models/intro.md)、[Python API 参考](./zh/api/api.md)、[实战教程](./zh/tutorials/intro.md)。",
+      ].join("\n\n"),
+    },
+  },
   toc: { minHeadingLevel: 2, maxHeadingLevel: 3 },
   i18n: {
     defaultLocale: "en",

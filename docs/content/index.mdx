@@ -5,15 +5,40 @@ mode: "custom"
 sidebar: {"hidden": true}
 ---
 
-<img className="home-logo" src="/img/logo.png" alt="Torch-RecHub" width="144" height="144" />
+<div className="rechub-home">
+<section className="rechub-hero" aria-labelledby="torch-rechub">
+  <h1 id="torch-rechub" className="rechub-brand">
+    <img src="/img/home-banner.webp" alt="Torch-RecHub" width="1440" height="686" fetchpriority="high" data-no-zoom />
+  </h1>
+  <div className="rechub-hero-copy">
+    <h2 id="a-modular-pytorch-framework-for-recommender-systems">A modular PyTorch framework for recommender systems</h2>
+    <p>Reproduce 30+ recommendation models with one PyTorch interface, from two-tower retrieval and ranking to generative recommendation and ONNX deployment.</p>
+    <div className="rechub-actions">
+      <a href="/guide/quick_start">Quick start</a>
+      <a href="/models/intro">Explore the model library</a>
+    </div>
+    <div className="rechub-serving"><a href="/serving/intro">Deployment and quantization</a></div>
+  </div>
+</section>
 
-# Torch-RecHub
+<section className="rechub-section">
+## Tutorials
 
-## A modular PyTorch framework for recommender systems
+<CardGroup cols={3}>
+  <Card title="Run your first model in five minutes" href="/guide/quick_start">
+    Use the bundled Criteo and MovieLens samples to evaluate DeepFM and extract DSSM user and item embeddings locally.
+  </Card>
+  <Card title="Choose a model for your application" href="/models/intro">
+    Compare retrieval, ranking, multi-task, and generative models to find a baseline that fits your data.
+  </Card>
+  <Card title="Verify inference and retrieval end to end" href="/serving/demo">
+    Compare PyTorch and ONNX Runtime predictions on real test samples, then retrieve candidates from a user vector and map them back to the original item IDs.
+  </Card>
+</CardGroup>
+</section>
 
-Reproduce 30+ classic and recent recommendation models with a common feature and training interface, from two-tower retrieval, feature crosses for ranking, and multi-task learning to generative recommendation and ONNX deployment.
-
-[Quick start](/guide/quick_start) · [Explore the model library](/models/intro) · [Deployment and quantization](/serving/intro)
+<section className="rechub-section">
+## Model library and tools
 
 <CardGroup cols={3}>
   <Card title="Click-through rate prediction and ranking" href="/models/ranking" icon="list-ordered">
@@ -57,17 +82,5 @@ Reproduce 30+ classic and recent recommendation models with a common feature and
     Explore the data pipeline
   </Card>
 </CardGroup>
-
-Candidate retrieval · CTR ranking · Multi-task learning · Generative recommendation · ONNX quantization · ANN retrieval · Experiment tracking · Full-dataset benchmarks
-
-<CardGroup cols={3}>
-  <Card title="Run your first model in five minutes" href="/guide/quick_start">
-    Use the bundled Criteo and MovieLens samples to evaluate DeepFM and extract DSSM user and item embeddings locally.
-  </Card>
-  <Card title="Choose a model for your application" href="/models/intro">
-    Compare retrieval, ranking, multi-task, and generative models to find a baseline that fits your data.
-  </Card>
-  <Card title="Verify inference and retrieval end to end" href="/serving/demo">
-    Compare PyTorch and ONNX Runtime predictions on real test samples, then retrieve candidates from a user vector and map them back to the original item IDs.
-  </Card>
-</CardGroup>
+</section>
+</div>

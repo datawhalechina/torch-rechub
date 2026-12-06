@@ -1,6 +1,135 @@
-.home-logo {
-  float: inline-end;
-  width: clamp(5rem, 15vw, 9rem);
+:root {
+  --blume-content-width: 64rem;
+  --rechub-site-width: 106rem;
+}
+
+[data-blume-doc-grid] {
+  max-width: var(--rechub-site-width);
+}
+
+@media (min-width: 64rem) {
+  [data-blume-doc-grid] {
+    width: calc(100% - 3rem);
+  }
+
+  [data-blume-header], [data-blume-footer] {
+    padding-inline: max(2.5rem, calc((100% - var(--rechub-site-width)) / 2 + 1rem));
+  }
+}
+
+.rechub-home {
+  max-width: 90rem;
+  margin-inline: auto;
+}
+
+.rechub-hero {
+  --hero-ink: #302641;
+  --hero-muted: #584f65;
+  --hero-edge: #ddd3e9;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  grid-template-areas: "copy brand";
+  align-items: center;
+  gap: clamp(1rem, 3vw, 3rem);
+  padding: clamp(2.5rem, 4.8vw, 5rem) clamp(2rem, 4vw, 4.25rem);
+  overflow: hidden;
+  border: 1px solid var(--hero-edge);
+  border-radius: 1.25rem;
+  background: radial-gradient(ellipse at 90% 100%, #ffe9d9, transparent 52%),
+    linear-gradient(112deg, #faf8ff, #f1edfd 60%, #f9f4ff);
+  color: var(--hero-ink);
+}
+
+[data-theme="dark"] .rechub-hero {
+  --hero-ink: #faf5ff;
+  --hero-muted: #d2c9df;
+  --hero-edge: #4e405e;
+  background: radial-gradient(ellipse at 90% 100%, #473244, transparent 55%),
+    linear-gradient(112deg, #24202e, #342941 65%, #40334c);
+}
+
+.rechub-hero .rechub-brand {
+  grid-area: brand;
+  margin: 0;
+  line-height: 0;
+}
+
+.rechub-brand img {
+  display: block;
+  width: 100%;
   height: auto;
-  margin-inline-start: 1.5rem;
+  margin: 0;
+  mask-image: linear-gradient(105deg, rgb(0 0 0 / 72%), black 12% 90%, rgb(0 0 0 / 85%));
+}
+
+.rechub-hero-copy { grid-area: copy; }
+
+.rechub-hero h2 {
+  margin: 0;
+  color: var(--hero-ink);
+  font-size: clamp(1.8rem, 2.85vw, 3.15rem);
+  font-weight: 730;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.rechub-hero h2 span {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.rechub-hero-copy > p {
+  margin: 1rem 0 1.5rem;
+  color: var(--hero-muted);
+  max-width: 53ch;
+  font-size: clamp(1rem, 1.1vw, 1.125rem);
+  line-height: 1.65;
+}
+
+.rechub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.rechub-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.8rem;
+  padding: .55rem 1.05rem;
+  border: 1px solid var(--hero-edge);
+  border-radius: .5rem;
+  color: var(--hero-ink);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.rechub-actions a:first-child {
+  background: var(--blume-accent);
+  border-color: var(--blume-accent);
+  color: var(--blume-accent-foreground);
+}
+
+.rechub-actions a:hover { text-decoration: underline; text-underline-offset: .2em; }
+.rechub-serving { margin-top: 1rem; }
+.rechub-serving a { color: var(--blume-accent); text-underline-offset: .25em; }
+.rechub-hero a:focus-visible { outline: 3px solid var(--blume-accent); outline-offset: 3px; }
+
+.rechub-section { margin: clamp(2.25rem, 4vw, 4rem) .5rem 0; }
+.rechub-section h2 {
+  margin: 0 0 1.4rem;
+  font-size: clamp(1.65rem, 2.4vw, 2.5rem);
+  letter-spacing: -.035em;
+}
+
+@media (max-width: 51.99rem) {
+  .rechub-section { margin-inline: 0; }
+  .rechub-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "brand" "copy";
+    gap: clamp(1.5rem, 4vw, 2rem);
+    padding: clamp(1.25rem, 4vw, 2rem);
+  }
+  .rechub-brand { width: min(100%, 28rem); justify-self: center; }
 }

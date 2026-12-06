@@ -78,51 +78,105 @@ uv sync
 
 ## 按设备安装 PyTorch [#按设备安装-pytorch]
 
-请根据宿主机加速卡类型安装匹配的 PyTorch 发行包：
+选择运行训练的设备。若使用 `uv`，可将 `python -m pip` 换成 `uv pip`。
 
-- **NVIDIA GPU**：需与本机显卡驱动支持的最高 CUDA 版本兼容，详见 [PyTorch 官方安装向导](https://pytorch.org/get-started/locally/)。
-- **AMD GPU**：需根据显卡架构（如 `gfx1100`、`gfx1151` 等）选择对应的 ROCm Wheel 源，详见 [AMD ROCm 安装文档](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/)。
-- **华为昇腾 NPU**：需预先安装并 source 加载本机 CANN 工具链环境，再按版本矩阵安装匹配的 `torch` 与 `torch-npu` 插件，详见 [Ascend PyTorch 版本配套表](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md)。
+<Tabs syncKey="torch-device" hash={false}>
+<Tab title="CPU">
 
-常见硬件环境安装参考命令如下（使用 `uv` 时可将 `python -m pip` 替换为 `uv pip`）：
+Linux / Windows。
 
 ```bash
-# 纯 CPU 版本（Linux / Windows）
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
 
-# NVIDIA GPU（以 CUDA 12.6 为例）
+给训练器传入 `device="cpu"`。
+
+</Tab>
+<Tab title="NVIDIA">
+
+以下以 CUDA 12.6 为例。请先用 [PyTorch 安装向导](https://pytorch.org/get-started/locally/) 确认驱动支持的版本。
+
+```bash
 python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+```
 
-# AMD GPU（以 ROCm gfx1151 架构为例）
+给训练器传入 `device="cuda:0"`。
+
+</Tab>
+<Tab title="AMD">
+
+以下以 `gfx1151` 为例。其他架构（如 `gfx1100`）请从 [AMD ROCm 安装文档](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/) 选择对应的 wheel 源。
+
+```bash
 python -m pip install --index-url https://repo.amd.com/rocm/whl/gfx1151/ "rocm[libraries,devel]" torch torchvision torchaudio
+```
 
-# 华为昇腾 NPU（需与已激活的 CANN 版本对齐）
+给训练器传入 `device="cuda:0"`。
+
+</Tab>
+<Tab title="昇腾">
+
+先安装 CANN 并加载其环境脚本。请按 [昇腾版本配套表](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md) 选择与当前 CANN 匹配的 `torch` 和 `torch-npu` 版本。
+
+```bash
 python -m pip install torch torch-npu
 ```
 
-在 Torch-RecHub 的各 `Trainer` 中指定计算设备时：
-- **NVIDIA CUDA 与 AMD ROCm** 均使用 `device="cuda:0"`；
-- **华为昇腾 NPU** 在脚本入口导入 `import torch_npu` 后传入 `device="npu:0"`。
+在训练脚本开头执行 `import torch_npu`，然后给训练器传入 `device="npu:0"`。
+
+</Tab>
+</Tabs>
 
 ---
 
 ## 验证安装
 
-执行以下命令检查 `torch_rechub` 版本号：
+检查当前环境中的 Torch-RecHub 版本。
 
 ```bash
 python -c "import torch_rechub; print(torch_rechub.__version__)"
 ```
 
-如配置了 GPU 或 NPU，可进一步验证张量能否正常分配至目标加速设备：
+在所选设备上创建一个张量，输出应与设备名一致。
+
+<Tabs syncKey="torch-device" hash={false}>
+<Tab title="CPU">
 
 ```bash
-# 验证 NVIDIA CUDA 或 AMD ROCm
-python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+python -c "import torch; print(torch.zeros(1, device='cpu').device)"
+```
 
-# 验证华为昇腾 NPU（需先加载 CANN 环境变量）
+预期输出 `cpu`。
+
+</Tab>
+<Tab title="NVIDIA">
+
+```bash
+python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+```
+
+预期输出 `cuda:0`。
+
+</Tab>
+<Tab title="AMD">
+
+```bash
+python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+```
+
+预期输出 `cuda:0`。
+
+</Tab>
+<Tab title="昇腾">
+
+```bash
 python -c "import torch, torch_npu; print(torch.zeros(1, device='npu:0').device)"
 ```
+
+预期输出 `npu:0`。
+
+</Tab>
+</Tabs>
 
 :::tip[故障排查]
 - 源码安装后若报 `ModuleNotFoundError: No module named 'torch_rechub'`，请检查终端是否激活了项目根目录下的 `.venv`，或直接使用 `uv run python ...` 启动脚本。

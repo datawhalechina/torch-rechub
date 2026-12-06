@@ -78,51 +78,105 @@ The base installation supports training all retrieval, ranking, and multi-task m
 
 ## Install PyTorch for Your Device [#install-pytorch-for-your-device]
 
-Install a PyTorch distribution that matches the accelerator on your machine:
+Choose your training device. With `uv`, replace `python -m pip` with `uv pip`.
 
-- **NVIDIA GPU**: Choose a build compatible with the maximum CUDA version your GPU driver supports. See the [PyTorch installation guide](https://pytorch.org/get-started/locally/).
-- **AMD GPU**: Choose the ROCm wheel index for your GPU architecture, such as `gfx1100` or `gfx1151`. See the [AMD ROCm installation guide](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/).
-- **Huawei Ascend NPU**: Install CANN and source its environment setup script, then install matching versions of `torch` and `torch-npu` using the [Ascend PyTorch compatibility matrix](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md).
+<Tabs syncKey="torch-device" hash={false}>
+<Tab title="CPU">
 
-The following commands illustrate common hardware configurations. With `uv`, replace `python -m pip` with `uv pip`.
+Linux or Windows.
 
 ```bash
-# CPU only (Linux / Windows)
 python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+```
 
-# NVIDIA GPU (CUDA 12.6 example)
+Pass `device="cpu"` to the trainer.
+
+</Tab>
+<Tab title="NVIDIA">
+
+This example uses CUDA 12.6. Check driver compatibility in the [PyTorch installation guide](https://pytorch.org/get-started/locally/).
+
+```bash
 python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+```
 
-# AMD GPU (ROCm on gfx1151 example)
+Pass `device="cuda:0"` to the trainer.
+
+</Tab>
+<Tab title="AMD">
+
+This example targets `gfx1151`. For other architectures such as `gfx1100`, select the matching wheel index from the [AMD ROCm installation guide](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/).
+
+```bash
 python -m pip install --index-url https://repo.amd.com/rocm/whl/gfx1151/ "rocm[libraries,devel]" torch torchvision torchaudio
+```
 
-# Huawei Ascend NPU (match the active CANN version)
+Pass `device="cuda:0"` to the trainer.
+
+</Tab>
+<Tab title="Ascend">
+
+Install CANN and source its environment script first. Choose `torch` and `torch-npu` versions that match CANN using the [Ascend compatibility matrix](https://github.com/Ascend/pytorch/blob/master/COMPATIBILITY.md).
+
+```bash
 python -m pip install torch torch-npu
 ```
 
-When setting the device in a Torch-RecHub trainer:
-- For **NVIDIA CUDA and AMD ROCm**, use `device="cuda:0"`.
-- For a **Huawei Ascend NPU**, add `import torch_npu` at the start of your script and use `device="npu:0"`.
+Add `import torch_npu` at the start of your training script, then pass `device="npu:0"` to the trainer.
+
+</Tab>
+</Tabs>
 
 ---
 
 ## Verify the Installation
 
-Check the installed `torch_rechub` version:
+Check the Torch-RecHub version in the current environment.
 
 ```bash
 python -c "import torch_rechub; print(torch_rechub.__version__)"
 ```
 
-If you have configured a GPU or NPU, check that you can allocate a tensor on the accelerator:
+Allocate a tensor on the selected device. The output should match the device name.
+
+<Tabs syncKey="torch-device" hash={false}>
+<Tab title="CPU">
 
 ```bash
-# Check NVIDIA CUDA or AMD ROCm
-python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+python -c "import torch; print(torch.zeros(1, device='cpu').device)"
+```
 
-# Check Huawei Ascend NPU (load the CANN environment variables first)
+Expected output `cpu`.
+
+</Tab>
+<Tab title="NVIDIA">
+
+```bash
+python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+```
+
+Expected output `cuda:0`.
+
+</Tab>
+<Tab title="AMD">
+
+```bash
+python -c "import torch; print(torch.zeros(1, device='cuda:0').device)"
+```
+
+Expected output `cuda:0`.
+
+</Tab>
+<Tab title="Ascend">
+
+```bash
 python -c "import torch, torch_npu; print(torch.zeros(1, device='npu:0').device)"
 ```
+
+Expected output `npu:0`.
+
+</Tab>
+</Tabs>
 
 :::tip[Troubleshooting]
 - If a source installation gives `ModuleNotFoundError: No module named 'torch_rechub'`, check that the repository's `.venv` is active, or start the script with `uv run python ...`.
