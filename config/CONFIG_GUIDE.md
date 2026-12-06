@@ -35,7 +35,7 @@ uv run pytest -c config/pytest.ini tests/test_e2e_ranking.py
 | 格式化脚本检查哪些目录、给各工具传什么参数 | [format_code.py](./format_code.py) |
 | 单独运行 Flake8 时指定的规则 | [.flake8](./.flake8)，用 `--config=config/.flake8` 加载 |
 | pytest 的测试目录和选项 | [pytest.ini](./pytest.ini)，用 `-c config/pytest.ini` 加载 |
-| 文档侧栏和语言切换 | [VitePress 配置](../docs/.vitepress/config.mts) |
+| 文档侧栏和语言切换 | [Blume 配置](../docs/blume.config.ts) |
 
 ## 文档预览
 
