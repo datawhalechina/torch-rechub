@@ -1,54 +1,162 @@
-<svg xmlns="http://www.w3.org/2000/svg" lang="en" xml:lang="en" width="720" height="512" viewBox="0 0 720 512" role="img" aria-labelledby="title desc">
-  <title id="title">How one movie request becomes a ranked list</title>
-  <desc id="desc">The item tower supplies the offline index. A user vector retrieves M91 then M42. A ranker uses user and movie features to return M42 then M91.</desc>
-  <style>
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif; fill: #152A43; }
-    .title { font-size:29px; font-weight:700 } .body { font-size:20px; font-weight:600 }
-    .copy { font-size:18px; fill:#40566C } .label { font-size:17px; font-weight:600; fill:#40566C }
-    .teal { fill:#006C67 } .orange { fill:#994519 }
-    .mono { font-family:Consolas, "Liberation Mono", monospace; font-size:19px; font-weight:600 }
-    .value { font-family:Consolas, "Liberation Mono", monospace; font-size:22px; font-weight:700 }
-  </style>
-  <rect x="0" y="0" width="720" height="512" rx="16" fill="#F8FAFC"/>
-  <text x="32" y="50" class="title" text-anchor="start">How one movie request becomes a ranked list</text>
-  <text x="32" y="81" class="copy" text-anchor="start">The two towers retrieve candidates. A ranker estimates click probability.</text>
-  <rect x="32" y="102" width="656" height="92" rx="10" fill="#DDF3ED"/>
-  <text x="50" y="132" class="body teal" text-anchor="start">Offline · when the catalog changes</text>
-  <text x="50" y="170" class="body" text-anchor="start">Movie catalog</text>
-  <path d="M193 163 L217 163" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M210 159 L217 163 L210 167" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="234" y="170" class="body" text-anchor="start">DSSM item tower</text>
-  <path d="M408 163 L433 163" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M426 159 L433 163 L426 167" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="450" y="170" class="body" text-anchor="start">Index + movie ID map</text>
-  <path d="M580 185 L580 243" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M584 236 L580 243 L576 236" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="47" y="228" class="body" text-anchor="start">Online · for each request</text>
-  <text x="50" y="270" class="body" text-anchor="start">User features</text>
-  <path d="M193 263 L217 263" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M210 259 L217 263 L210 267" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="234" y="270" class="body" text-anchor="start">DSSM user tower</text>
-  <path d="M408 263 L433 263" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M426 259 L433 263 L426 267" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="450" y="270" class="body" text-anchor="start">Retrieve two movies</text>
-  <path d="M32 295 H688" fill="none" stroke="#CCD9DF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="32" y="333" class="body" text-anchor="start">Score each candidate using user and movie features</text>
-  <text x="32" y="368" class="label" text-anchor="start">Retrieval order</text>
-  <text x="435" y="368" class="label" text-anchor="start">Final order</text>
-  <text x="656" y="368" class="label" text-anchor="end">P(click)</text>
-  <rect x="32" y="383" width="138" height="35" rx="5" fill="#DDF3ED"/>
-  <rect x="32" y="429" width="138" height="35" rx="5" fill="#FFF0DF"/>
-  <text x="46" y="407" class="label" text-anchor="start">1</text>
-  <text x="81" y="408" class="value teal" text-anchor="start">M91</text>
-  <text x="46" y="453" class="label" text-anchor="start">2</text>
-  <text x="81" y="454" class="value orange" text-anchor="start">M42</text>
-  <path d="M170 400 H206 C272 400 309 447 382 447 H423" fill="none" stroke="#006C67" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M170 446 H206 C274 446 307 400 382 400 H423" fill="none" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M170 446 H206 C274 446 307 400 382 400 H423" fill="none" stroke="#994519" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="422" cy="400" r="4" fill="#994519" stroke="none" stroke-width="0"/>
-  <circle cx="422" cy="447" r="4" fill="#006C67" stroke="none" stroke-width="0"/>
-  <rect x="435" y="383" width="229" height="35" rx="5" fill="#FFF0DF"/>
-  <rect x="435" y="429" width="229" height="35" rx="5" fill="#DDF3ED"/>
-  <text x="451" y="407" class="label" text-anchor="start">1</text>
-  <text x="485" y="408" class="value orange" text-anchor="start">M42</text>
-  <text x="650" y="408" class="value orange" text-anchor="end">0.81</text>
-  <text x="451" y="453" class="label" text-anchor="start">2</text>
-  <text x="485" y="454" class="value teal" text-anchor="start">M91</text>
-  <text x="650" y="454" class="value teal" text-anchor="end">0.38</text>
-  <text x="32" y="493" class="copy" text-anchor="start">Scores are illustrative. The application handles requests and joins features.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="452" viewBox="0 0 960 452" lang="en" xml:lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Torch-RecHub Production Serving Architecture: Offline ANN Indexing, Two-Tower Retrieval, and ONNX Ranking</title>
+  <desc id="desc">Shows the two-lane serving architecture: an offline periodic job runs item_tower.onnx to build an ANN index and versioned artifacts (item.index, item_ids.npy, vocabs, scaler), while the online service runs user_tower.onnx, queries top-K candidates in milliseconds, and batch-scores them with ONNX Runtime.</desc>
+  <defs>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .hdr-title { font-size: 14px; font-weight: 700; fill: #0F172A; }
+      .hdr-badge { font-size: 10.5px; font-weight: 700; fill: #563882; letter-spacing: 0.04em; }
+      .hdr-mod { font-size: 11.2px; fill: #64748B; }
+      .body-sm { font-size: 10.3px; fill: #334155; }
+      .muted-sm { font-size: 9.8px; fill: #64748B; }
+      .foot-note { font-size: 10.8px; fill: #64748B; }
+    </style>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="958" height="450" rx="12" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <rect x="2" y="2" width="956" height="44" rx="11" fill="#FFFFFF"/>
+  <line x1="1" y1="46" x2="959" y2="46" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="24" y="12" width="166" height="22" rx="6" fill="#F3EEFA" stroke="#D8C8F0" stroke-width="1"/>
+  <text x="107" y="27" text-anchor="middle" class="mono hdr-badge">SERVING · ARCHITECTURE</text>
+  <text x="202" y="28" class="sans hdr-title">Offline Indexing, Two-Tower Retrieval &amp; ONNX Ranking</text>
+  <text x="936" y="28" text-anchor="end" class="mono hdr-mod">torch_rechub.serving · onnxruntime</text>
+
+  <!-- ==================== SWIMLANE 1: OFFLINE INDEXING ==================== -->
+  <rect x="24" y="58" width="912" height="122" rx="10" fill="#F4F6FA" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <rect x="36" y="66" width="92" height="19" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="82" y="79" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#065F46">OFFLINE LANE</text>
+  <text x="138" y="80" class="sans" font-size="11.8" font-weight="700" fill="#1E293B">Scheduled Catalog Embedding Extraction, ANN Index Build &amp; Versioned Artifacts</text>
+
+  <!-- Node O1 -->
+  <g filter="url(#shadow)">
+    <rect x="36" y="92" width="188" height="76" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  </g>
+  <text x="47" y="112" class="sans" font-size="11.2" font-weight="700" fill="#0F172A">Item Catalog &amp; Metadata</text>
+  <text x="47" y="131" class="sans body-sm">• Full catalog (fixed order)</text>
+  <text x="47" y="148" class="mono" font-size="10" fill="#475569">• Fitted vocabs &amp; scaler</text>
+
+  <path d="M 224 130 L 246 130" fill="none" stroke="#6D28D9" stroke-width="1.7" marker-end="url(#arr-purple)"/>
+
+  <!-- Node O2 -->
+  <g filter="url(#shadow)">
+    <rect x="252" y="92" width="198" height="76" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  </g>
+  <text x="263" y="112" class="sans" font-size="11.2" font-weight="700" fill="#563882">Item Tower Batch Inference</text>
+  <text x="263" y="131" class="mono" font-size="10" font-weight="600" fill="#4C1D95">item_tower.onnx (mode="item")</text>
+  <text x="263" y="149" class="sans body-sm">L2-normalized matrix <tspan class="mono" font-weight="600">(N, D)</tspan></text>
+
+  <path d="M 450 130 L 472 130" fill="none" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-teal)"/>
+
+  <!-- Node O3 -->
+  <g filter="url(#shadow)">
+    <rect x="478" y="92" width="194" height="76" rx="7" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+  </g>
+  <text x="489" y="112" class="sans" font-size="11.2" font-weight="700" fill="#065F46">Build ANN Vector Index</text>
+  <text x="489" y="131" class="mono" font-size="10" font-weight="600" fill="#047857">builder_factory("faiss"|...)</text>
+  <text x="489" y="149" class="sans body-sm">HNSW / IVF / Tree serialization</text>
+
+  <path d="M 672 130 L 694 130" fill="none" stroke="#D97706" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+
+  <!-- Node O4: Artifact Bundle -->
+  <g filter="url(#shadow)">
+    <rect x="700" y="92" width="224" height="76" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3"/>
+  </g>
+  <text x="711" y="111" class="sans" font-size="11.2" font-weight="700" fill="#92400E">Versioned Artifact Bundle</text>
+  <text x="711" y="129" class="mono" font-size="10" font-weight="600" fill="#B45309">1. item.index + item_ids.npy</text>
+  <text x="711" y="145" class="mono" font-size="10" font-weight="600" fill="#B45309">2. user_tower &amp; ranking.onnx</text>
+  <text x="711" y="161" class="mono" font-size="10" fill="#78350F">3. Shared vocabs + scaler</text>
+
+  <!-- Artifact Delivery Bridges (Offline -> Online) -->
+  <path d="M 760 168 L 760 190 L 481 190 L 481 240" fill="none" stroke="#059669" stroke-width="1.4" stroke-dasharray="3.5 2.5" marker-end="url(#arr-teal)"/>
+  <rect x="520" y="181" width="176" height="17" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.9"/>
+  <text x="608" y="193" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#065F46">Load item.index + item_ids</text>
+
+  <path d="M 856 168 L 856 190 L 683 190 L 683 240" fill="none" stroke="#6D28D9" stroke-width="1.4" stroke-dasharray="3.5 2.5" marker-end="url(#arr-purple)"/>
+  <rect x="706" y="181" width="144" height="17" rx="4" fill="#FAF8FF" stroke="#DDD3F5" stroke-width="0.9"/>
+  <text x="778" y="193" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#563882">Load ONNX &amp; vocabs</text>
+
+  <!-- ==================== SWIMLANE 2: ONLINE SERVING ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="204" width="912" height="202" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.4"/>
+  </g>
+  <rect x="36" y="213" width="92" height="19" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="82" y="226" text-anchor="middle" class="sans" font-size="10.2" font-weight="700" fill="#1D4ED8">ONLINE LANE</text>
+  <text x="138" y="227" class="sans" font-size="11.8" font-weight="700" fill="#1E3A8A">Real-Time Request Pipeline: Single-Tower ANN Retrieval  ──▶  Feature Join &amp; ONNX Batch Ranking</text>
+
+  <!-- Node R1: Request & Feature Encoding -->
+  <rect x="36" y="242" width="150" height="112" rx="7" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+  <text x="46" y="261" class="sans" font-size="11" font-weight="700" fill="#1E3A8A">1. Encode Request</text>
+  <text x="46" y="280" class="sans body-sm">Fetch user profile and</text>
+  <text x="46" y="296" class="sans body-sm">recent history; apply</text>
+  <text x="46" y="314" class="mono" font-size="10" font-weight="600" fill="#1D4ED8">vocabs + scaler</text>
+  <text x="46" y="332" class="sans muted-sm">ID mapping &amp; seq pad</text>
+
+  <path d="M 186 298 L 204 298" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+
+  <!-- Node R2: User Tower -->
+  <rect x="210" y="242" width="160" height="112" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  <text x="220" y="261" class="sans" font-size="11" font-weight="700" fill="#563882">2. User Tower Pass</text>
+  <text x="220" y="281" class="mono" font-size="10.2" font-weight="700" fill="#4C1D95">user_tower.onnx</text>
+  <text x="220" y="299" class="sans body-sm">Takes user_features only</text>
+  <text x="220" y="316" class="sans body-sm">Single forward call emits:</text>
+  <text x="220" y="335" class="mono" font-size="10.2" font-weight="600" fill="#563882">user_emb: (1, D)</text>
+
+  <path d="M 370 298 L 388 298" fill="none" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-teal)"/>
+
+  <!-- Node R3: ANN Query & ID Restore -->
+  <rect x="394" y="242" width="174" height="112" rx="7" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+  <text x="404" y="261" class="sans" font-size="11" font-weight="700" fill="#065F46">3. ANN Candidate Recall</text>
+  <text x="404" y="281" class="mono" font-size="10" font-weight="700" fill="#047857">indexer.query(top_k=K)</text>
+  <text x="404" y="299" class="sans body-sm">Millisecond top-K search</text>
+  <text x="404" y="317" class="mono" font-size="10" fill="#065F46">item_ids[row_ids]</text>
+  <text x="404" y="335" class="sans" font-size="10" font-weight="600" fill="#047857">Maps rows to K item IDs</text>
+
+  <path d="M 568 298 L 586 298" fill="none" stroke="#6D28D9" stroke-width="1.7" marker-end="url(#arr-purple)"/>
+
+  <!-- Node R4: Feature Join & Ranking ONNX -->
+  <rect x="592" y="242" width="182" height="112" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  <text x="602" y="261" class="sans" font-size="11" font-weight="700" fill="#563882">4. Batch Ranking (ORT)</text>
+  <text x="602" y="280" class="sans body-sm">Batch user × K item features</text>
+  <text x="602" y="299" class="mono" font-size="10.2" font-weight="700" fill="#4C1D95">ranking_model.onnx</text>
+  <text x="602" y="317" class="mono" font-size="9.8" fill="#6D28D9">ORT (FP32 / INT8 / FP16)</text>
+  <text x="602" y="335" class="sans body-sm">Predicts K CTR / CVR scores</text>
+
+  <path d="M 774 298 L 792 298" fill="none" stroke="#D97706" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+
+  <!-- Node R5: Top-N Response -->
+  <rect x="798" y="242" width="126" height="112" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+  <text x="808" y="261" class="sans" font-size="11" font-weight="700" fill="#92400E">5. Top-N Output</text>
+  <text x="808" y="281" class="sans body-sm">Sort candidates by</text>
+  <text x="808" y="298" class="sans body-sm">predicted score and</text>
+  <text x="808" y="318" class="sans" font-size="10.4" font-weight="700" fill="#B45309">Return Top-N IDs</text>
+  <text x="808" y="335" class="sans muted-sm">To serving gateway</text>
+
+  <!-- Funnel Bar inside Online Swimlane -->
+  <rect x="36" y="364" width="888" height="30" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="480" y="383" text-anchor="middle" class="sans" font-size="10.5" font-weight="600" fill="#334155">
+    Candidate Funnel: Full Catalog <tspan class="mono" fill="#047857">N (10⁵–10⁷)</tspan>  ──[ Two-Tower ANN Recall ]──▶  Candidates <tspan class="mono" fill="#563882">K (10²–10³)</tspan>  ──[ ONNX Batch Ranking ]──▶  Served <tspan class="mono" fill="#B45309">Top-N (10–50)</tspan>
+  </text>
+
+  <!-- Footer Bar -->
+  <line x1="24" y1="418" x2="936" y2="418" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="24" y="436" class="sans foot-note">Serving parity: lock training and online feature assembly to the same versioned vocabs &amp; scaler, and swap item.index atomically with item_ids.npy.</text>
 </svg>

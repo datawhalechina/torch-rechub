@@ -1,53 +1,191 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="448" viewBox="0 0 720 448" lang="en" role="img" aria-labelledby="title desc">
-  <title id="title">Which weights does training keep?</title>
-  <desc id="desc">An example CTRTrainer run has validation AUCs of 0.70, 0.75 and 0.73. Epochs one and two set new bests. The third leaves the second epoch’s weights on disk.</desc>
-  <style>
-    text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #152A43; }
-    .muted { fill: #40566C; }
-    .mono { font-family: Consolas, "Liberation Mono", monospace; }
-    .tick { fill: #40566C; font-size: 17px; }
-    .value { fill: #006C67; font-size: 24px; font-weight: 700; }
-  </style>
-  <rect x="1" y="1" width="718" height="446" rx="18" fill="#F8FAFC" stroke="#D3DFE6"/>
-  <text x="32" y="49" font-size="29" font-weight="700">Which weights does training keep?</text>
-  <text x="32" y="81" class="muted" font-size="19">CTRTrainer saves weights whenever validation AUC sets a new high.</text>
-  <text x="32" y="121" font-size="18" font-weight="600">Validation AUC</text>
-  <g stroke="#CEDBE2" stroke-dasharray="4 5">
-    <path d="M88 141H676 M88 195H676 M88 249H676"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="442" viewBox="0 0 960 442" lang="en" xml:lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Torch-RecHub Trainer Lifecycle: Optimization Loop, Early Stopping, and Best-Weight Rollback</title>
+  <desc id="desc">Illustrates the workflow of CTRTrainer, MatchTrainer, MTLTrainer, and SeqTrainer: device and optimizer setup, per-epoch training and validation evaluation, EarlyStopper checkpointing and patience tracking, and automatic rollback to the best saved weights upon completion.</desc>
+  <defs>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .hdr-title { font-size: 14px; font-weight: 700; fill: #0F172A; }
+      .hdr-badge { font-size: 10.5px; font-weight: 700; fill: #563882; letter-spacing: 0.04em; }
+      .hdr-mod { font-size: 11.2px; fill: #64748B; }
+      .sec-hdr { font-size: 12.2px; font-weight: 700; fill: #0F172A; }
+      .body-sm { font-size: 10.5px; fill: #334155; }
+      .muted-sm { font-size: 10px; fill: #64748B; }
+    </style>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="958" height="440" rx="12" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <rect x="2" y="2" width="956" height="44" rx="11" fill="#FFFFFF"/>
+  <line x1="1" y1="46" x2="959" y2="46" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="24" y="12" width="156" height="22" rx="6" fill="#F3EEFA" stroke="#D8C8F0" stroke-width="1"/>
+  <text x="102" y="27" text-anchor="middle" class="mono hdr-badge">CORE · TRAINER ENGINE</text>
+  <text x="192" y="28" class="sans hdr-title">Trainer Lifecycle, Early Stopping &amp; Weight Rollback</text>
+  <text x="936" y="28" text-anchor="end" class="mono hdr-mod">CTR · Match · MTL · SeqTrainer</text>
+
+  <!-- ==================== STAGE 1: Setup ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="60" width="194" height="216" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.3"/>
   </g>
-  <g class="mono" text-anchor="end">
-    <text x="76" y="147" class="tick">0.76</text>
-    <text x="76" y="201" class="tick">0.73</text>
-    <text x="76" y="255" class="tick">0.70</text>
+  <text x="36" y="82" class="sans sec-hdr">1. Trainer Configuration</text>
+
+  <rect x="34" y="92" width="174" height="52" rx="6" fill="#FAF8FF" stroke="#E5DCFA" stroke-width="1"/>
+  <text x="43" y="110" class="sans" font-size="11" font-weight="700" fill="#563882">Task &amp; Model Binding</text>
+  <text x="43" y="127" class="mono" font-size="10" fill="#4C1D95">CTR / Match / MTL / Seq</text>
+  <text x="43" y="139" class="sans" font-size="9.6" fill="#64748B">Point / Pair / List-wise loss</text>
+
+  <rect x="34" y="152" width="174" height="52" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="43" y="170" class="sans" font-size="11" font-weight="700" fill="#334155">Optimizer &amp; Regularizer</text>
+  <text x="43" y="187" class="mono" font-size="10" fill="#475569">Adam · StepLR · Embed L2</text>
+  <text x="43" y="199" class="sans" font-size="9.6" fill="#64748B">earlystop_patience · logger</text>
+
+  <rect x="34" y="212" width="174" height="52" rx="6" fill="#EFF6FF" stroke="#DBEAFE" stroke-width="1"/>
+  <text x="43" y="230" class="sans" font-size="11" font-weight="700" fill="#1E3A8A">Device &amp; Checkpoint Dir</text>
+  <text x="43" y="247" class="mono" font-size="10" fill="#1D4ED8">cpu / cuda / npu / DP</text>
+  <text x="43" y="259" class="mono" font-size="9.6" fill="#64748B">model_path directory</text>
+
+  <!-- Arrow Stage 1 -> Stage 2 -->
+  <path d="M 218 168 L 242 168" fill="none" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <text x="230" y="159" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#475569">fit()</text>
+
+  <!-- ==================== STAGE 2: Epoch Loop ==================== -->
+  <rect x="248" y="60" width="464" height="216" rx="10" fill="#F4F6FA" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="262" y="81" class="sans sec-hdr">2. Per-Epoch Train &amp; Validation Loop</text>
+  <text x="698" y="81" text-anchor="end" class="mono" font-size="10.5" font-weight="600" fill="#563882">for epoch in range(n_epoch)</text>
+
+  <!-- Train Step -->
+  <g filter="url(#shadow)">
+    <rect x="262" y="92" width="204" height="82" rx="7" fill="#FFFFFF" stroke="#C4B0EE" stroke-width="1.3"/>
   </g>
-  <path d="M200 249L415 159L630 195" fill="none" stroke="#006C67" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="415" cy="159" r="14" fill="#C7E9E4"/>
-  <g stroke="#006C67" stroke-width="3">
-    <circle cx="200" cy="249" r="6" fill="#F8FAFC"/>
-    <circle cx="415" cy="159" r="6" fill="#006C67"/>
-    <circle cx="630" cy="195" r="6" fill="#F8FAFC"/>
+  <text x="273" y="112" class="mono" font-size="11" font-weight="700" fill="#563882">train_one_epoch(train_dl)</text>
+  <text x="273" y="131" class="sans body-sm">• Task loss + L2 regularization</text>
+  <text x="273" y="148" class="sans body-sm">• In-batch negs / aux_loss / UWL</text>
+  <text x="273" y="165" class="sans muted-sm">• Backprop, step &amp; LR scheduler</text>
+
+  <path d="M 466 133 L 486 133" fill="none" stroke="#6D28D9" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <!-- Val Step -->
+  <g filter="url(#shadow)">
+    <rect x="492" y="92" width="206" height="82" rx="7" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.3"/>
   </g>
-  <g class="mono" text-anchor="middle">
-    <text x="200" y="228" class="value">0.70</text>
-    <text x="415" y="132" class="value">0.75</text>
-    <text x="630" y="174" class="value">0.73</text>
+  <text x="503" y="112" class="mono" font-size="11" font-weight="700" fill="#1E3A8A">evaluate(val_dl)</text>
+  <text x="503" y="131" class="sans body-sm">• Ranking / MTL: ROC-AUC</text>
+  <text x="503" y="148" class="sans body-sm">• Retrieval / Seq: Recall / Hit@K</text>
+  <text x="503" y="165" class="sans muted-sm">• Emits epoch val_score</text>
+
+  <!-- Split connectors from Val Step to EarlyStopper branches -->
+  <path d="M 595 174 L 595 184 L 364 184 L 364 192" fill="none" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+  <path d="M 595 174 L 595 192" fill="none" stroke="#D97706" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+
+  <!-- Branch A: Best Checkpoint -->
+  <rect x="262" y="196" width="204" height="68" rx="7" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.3"/>
+  <text x="273" y="215" class="sans" font-size="11" font-weight="700" fill="#065F46">✓ New Best (score &gt; best)</text>
+  <text x="273" y="233" class="sans" font-size="10.2" fill="#047857">Update best_score · trial = 0</text>
+  <text x="273" y="251" class="mono" font-size="10" font-weight="700" fill="#065F46">torch.save() → model.pth</text>
+
+  <!-- Branch B: Patience Increment -->
+  <rect x="492" y="196" width="206" height="68" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3"/>
+  <text x="503" y="215" class="sans" font-size="11" font-weight="700" fill="#92400E">× No Gain (score ≤ best)</text>
+  <text x="503" y="233" class="sans" font-size="10.2" fill="#78350F">Keep saved ckpt · trial += 1</text>
+  <text x="503" y="251" class="sans" font-size="10.2" font-weight="700" fill="#B45309">Stop early if trial == patience</text>
+
+  <!-- Arrow Stage 2 -> Stage 3 -->
+  <path d="M 712 168 L 736 168" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== STAGE 3: Rollback & Delivery ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="742" y="60" width="194" height="216" rx="9" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.4"/>
   </g>
-  <g text-anchor="middle" font-size="19" font-weight="600">
-    <text x="200" y="285">Epoch 1</text>
-    <text x="415" y="285">Epoch 2</text>
-    <text x="630" y="285">Epoch 3</text>
+  <text x="754" y="82" class="sans" font-size="12.2" font-weight="700" fill="#065F46">3. Rollback &amp; Export</text>
+
+  <rect x="752" y="92" width="174" height="72" rx="6" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.1"/>
+  <text x="761" y="111" class="sans" font-size="11" font-weight="700" fill="#065F46">Auto-Restore Best Ckpt</text>
+  <text x="761" y="130" class="mono" font-size="9.8" font-weight="600" fill="#047857">load_state_dict(model.pth)</text>
+  <text x="761" y="149" class="sans" font-size="9.8" fill="#065F46">Drops overfitted tail epochs</text>
+
+  <path d="M 839 164 L 839 178" fill="none" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-teal)"/>
+
+  <rect x="752" y="182" width="174" height="82" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="761" y="200" class="sans" font-size="11" font-weight="700" fill="#0F172A">Evaluation &amp; Serving</text>
+  <text x="761" y="218" class="mono" font-size="9.8" fill="#334155">• evaluate(test_dl)</text>
+  <text x="761" y="235" class="mono" font-size="9.8" fill="#334155">• inference_embedding()</text>
+  <text x="761" y="252" class="mono" font-size="9.8" fill="#563882">• export_onnx() / graph</text>
+
+  <!-- ==================== BOTTOM SECTION: Checkpoint Timeline Example ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="290" width="912" height="136" rx="9" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.3"/>
   </g>
-  <line x1="32" x2="688" y1="302" y2="302" stroke="#CBD8E1"/>
-  <text x="32" y="336" class="muted" font-size="17">On disk</text>
-  <g font-size="18" text-anchor="middle">
-    <text x="200" y="336">Save epoch 1</text>
-    <text x="415" y="336" font-weight="700" style="fill:#006C67">Save epoch 2</text>
-    <text x="630" y="336">Keep epoch 2</text>
-  </g>
-  <rect x="32" y="364" width="656" height="58" rx="9" fill="#DDF3ED"/>
-  <g transform="translate(52 379)" fill="none" stroke="#006C67" stroke-width="2.3" stroke-linejoin="round">
-    <path d="M2 0h17l7 7v21H2z M19 0v8h7"/>
-    <path d="m7 17 4 4 9-10"/>
-  </g>
-  <text x="95" y="401" font-size="21" font-weight="650">Training ends with the weights from epoch 2.</text>
+  <rect x="25" y="291" width="184" height="134" rx="8" fill="#F8FAFC"/>
+  <line x1="209" y1="291" x2="209" y2="425" stroke="#E2E8F0" stroke-width="1"/>
+
+  <text x="36" y="317" class="sans" font-size="11.5" font-weight="700" fill="#0F172A">Checkpoint Trace</text>
+  <text x="36" y="338" class="sans muted-sm">Metric: Validation ROC-AUC</text>
+  <text x="36" y="356" class="mono" font-size="10.2" font-weight="600" fill="#563882">earlystop_patience = 2</text>
+  <line x1="36" y1="372" x2="195" y2="372" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="36" y="393" class="sans" font-size="10.5" font-weight="600" fill="#475569">On-Disk model.pth</text>
+  <text x="36" y="411" class="sans muted-sm">Overwritten only on new best</text>
+
+  <!-- Subtle Grid Lines -->
+  <line x1="230" y1="322" x2="770" y2="322" stroke="#F1F5F9" stroke-width="1"/>
+  <line x1="230" y1="354" x2="770" y2="354" stroke="#F1F5F9" stroke-width="1"/>
+
+  <!-- AUC Curve -->
+  <path d="M 285 352 L 435 318 L 585 332 L 735 344" fill="none" stroke="#059669" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Epoch 1 -->
+  <circle cx="285" cy="352" r="5.5" fill="#FFFFFF" stroke="#3B82F6" stroke-width="2.5"/>
+  <text x="285" y="340" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#1E3A8A">0.742</text>
+  <text x="285" y="374" text-anchor="middle" class="sans" font-size="10.8" font-weight="600" fill="#334155">Epoch 1</text>
+  <rect x="232" y="384" width="106" height="24" rx="5" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="285" y="400" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#1D4ED8">Save Ep1 weights</text>
+
+  <!-- Epoch 2 (Peak Best) -->
+  <circle cx="435" cy="318" r="10" fill="#D1FAE5"/>
+  <circle cx="435" cy="318" r="5.5" fill="#059669" stroke="#FFFFFF" stroke-width="1.5"/>
+  <text x="435" y="304" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#047857">0.785 ★</text>
+  <text x="435" y="374" text-anchor="middle" class="sans" font-size="10.8" font-weight="700" fill="#065F46">Epoch 2</text>
+  <rect x="376" y="384" width="118" height="24" rx="5" fill="#ECFDF5" stroke="#34D399" stroke-width="1.3"/>
+  <text x="435" y="400" text-anchor="middle" class="sans" font-size="10" font-weight="700" fill="#065F46">Update to Ep2 best</text>
+
+  <!-- Epoch 3 -->
+  <circle cx="585" cy="332" r="5.5" fill="#FFFFFF" stroke="#D97706" stroke-width="2.2"/>
+  <text x="585" y="319" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#B45309">0.779</text>
+  <text x="585" y="374" text-anchor="middle" class="sans" font-size="10.8" font-weight="600" fill="#334155">Epoch 3</text>
+  <rect x="526" y="384" width="118" height="24" rx="5" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1"/>
+  <text x="585" y="400" text-anchor="middle" class="sans" font-size="10" font-weight="600" fill="#B45309">Keep Ep2 (trial 1/2)</text>
+
+  <!-- Epoch 4 (Early Stop Triggered) -->
+  <circle cx="735" cy="344" r="5.5" fill="#FFFFFF" stroke="#DC2626" stroke-width="2.2"/>
+  <text x="735" y="331" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#B91C1C">0.771</text>
+  <text x="735" y="374" text-anchor="middle" class="sans" font-size="10.8" font-weight="600" fill="#334155">Epoch 4</text>
+  <rect x="676" y="384" width="118" height="24" rx="5" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1"/>
+  <text x="735" y="400" text-anchor="middle" class="sans" font-size="10" font-weight="700" fill="#B91C1C">Early stop (2/2)</text>
+
+  <!-- Rollback Connector from Ep2 Checkpoint to Final Box -->
+  <path d="M 435 408 L 435 418 L 864 418 L 864 404" fill="none" stroke="#059669" stroke-width="1.5" stroke-dasharray="4 2.5" marker-end="url(#arr-teal)"/>
+
+  <!-- Final Restored Box -->
+  <rect x="806" y="304" width="116" height="96" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.4"/>
+  <text x="864" y="327" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#065F46">Final Model</text>
+  <line x1="818" y1="336" x2="910" y2="336" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="864" y="355" text-anchor="middle" class="sans" font-size="10.4" font-weight="700" fill="#047857">Restores Ep2</text>
+  <text x="864" y="374" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#065F46">AUC = 0.785</text>
+  <text x="864" y="391" text-anchor="middle" class="sans" font-size="9.5" fill="#047857">Ready to serve</text>
 </svg>

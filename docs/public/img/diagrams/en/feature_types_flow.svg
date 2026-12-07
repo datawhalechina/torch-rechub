@@ -1,65 +1,171 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="470" viewBox="0 0 720 470" lang="en" xml:lang="en" role="img" aria-labelledby="title desc">
-  <title id="title">Three feature types in a movie record</title>
-  <desc id="desc">Age 28 is a numeric input. Movie ID 3 selects row 3 from embedding table E. History IDs [7, 4, 0] use the same table. With 0 as padding, mean pooling averages only rows 7 and 4.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="438" viewBox="0 0 960 438" lang="en" xml:lang="en" role="img" aria-labelledby="title desc">
+  <title id="title">Torch-RecHub Feature Contracts, Shared Embeddings, and Masked Sequence Pooling</title>
+  <desc id="desc">Shows how DenseFeature casts directly to float32, SparseFeature owns an nn.Embedding lookup table, and SequenceFeature shares weights via shared_with while pooling valid entries using InputMask(padding_idx=0).</desc>
   <defs>
     <style>
-      text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #152A43; }
-      .title { font-size: 29px; font-weight: 700; }
-      .sub, .label, .muted { fill: #40566C; }
-      .sub { font-size: 18px; }
-      .label { font-size: 17px; font-weight: 600; }
-      .muted { font-size: 17px; }
-      .mono, .mono-sm, .num { font-family: Consolas, "Liberation Mono", Menlo, monospace; }
-      .mono { font-size: 20px; }
-      .mono-sm { font-size: 18px; }
-      .num { font-size: 23px; font-weight: 600; }
-      .teal { fill: #006C67; }
-      .amber { fill: #994519; }
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .hdr-title { font-size: 14px; font-weight: 700; fill: #0F172A; }
+      .hdr-badge { font-size: 10.5px; font-weight: 700; fill: #563882; letter-spacing: 0.04em; }
+      .hdr-mod { font-size: 11.2px; fill: #64748B; }
+      .col-hdr { font-size: 12.2px; font-weight: 700; fill: #334155; }
+      .body-sm { font-size: 10.6px; fill: #334155; }
+      .muted-sm { font-size: 10.2px; fill: #64748B; }
+      .foot-note { font-size: 10.8px; fill: #64748B; }
     </style>
-    <pattern id="padding" width="7" height="7" patternUnits="userSpaceOnUse">
-      <rect width="7" height="7" fill="#FFF0DF"/>
-      <path d="M-1 1 L1 -1 M0 7 L7 0 M6 8 L8 6" stroke="#E9D0AF" stroke-width="1"/>
-    </pattern>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3B82F6"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
   </defs>
-  <rect x="1" y="1" width="718" height="468" rx="16" fill="#F8FAFC" stroke="#D5DFE5"/>
-  <text x="32" y="51" class="title">Three feature types in a movie record</text>
-  <text x="32" y="84" class="sub">Candidate and history IDs look up rows in the same movie table, E.</text>
-  <path d="M32 108 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="138" class="label">Field and feature type</text>
-  <text x="228" y="138" class="label">Encoded input</text>
-  <text x="444" y="138" class="label">Model representation</text>
-  <path d="M32 151 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="184" class="mono">age</text>
-  <text x="32" y="211" class="mono-sm muted">DenseFeature</text>
-  <text x="228" y="190" class="num">28</text>
-  <path d="M397 183 h25 m-7 -6 7 6 -7 6" fill="none" stroke="#8295A4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="444" y="190" class="num">28.0</text>
-  <text x="444" y="213" class="muted">Use the numeric value</text>
-  <path d="M32 232 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="266" class="mono">movie_id</text>
-  <text x="32" y="293" class="mono-sm muted">SparseFeature</text>
-  <rect x="228" y="245" width="43" height="36" rx="5" fill="#DDF3ED"/>
-  <text x="249.5" y="270" class="num teal" text-anchor="middle">3</text>
-  <path d="M397 264 h25 m-7 -6 7 6 -7 6" fill="none" stroke="#8295A4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="444" y="270" class="num teal">E[3]</text>
-  <text x="444" y="293" class="muted">Look up the vector for ID 3</text>
-  <path d="M32 313 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="347" class="mono">hist_movie_id</text>
-  <text x="32" y="374" class="mono-sm muted">SequenceFeature</text>
-  <rect x="228" y="326" width="43" height="36" rx="5" fill="#DDF3ED"/>
-  <text x="249.5" y="351" class="num teal" text-anchor="middle">7</text>
-  <rect x="276" y="326" width="43" height="36" rx="5" fill="#DDF3ED"/>
-  <text x="297.5" y="351" class="num teal" text-anchor="middle">4</text>
-  <rect x="324" y="326" width="43" height="36" rx="5" fill="url(#padding)"/>
-  <text x="345.5" y="351" class="num amber" text-anchor="middle">0</text>
-  <path d="M397 344 h25 m-7 -6 7 6 -7 6" fill="none" stroke="#8295A4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="444" y="351" class="mono teal">(E[7] + E[4]) / 2</text>
-  <text x="444" y="377" class="muted">Average the two watched movies</text>
-  <text x="215" y="400" class="muted" text-anchor="end">mask</text>
-  <text x="249.5" y="400" class="mono-sm teal" text-anchor="middle">1</text>
-  <text x="297.5" y="400" class="mono-sm teal" text-anchor="middle">1</text>
-  <text x="345.5" y="400" class="mono-sm amber" text-anchor="middle">0</text>
-  <path d="M32 413 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="447" class="mono-sm">padding_idx=0</text>
-  <text x="198" y="447" class="muted">Padding is excluded from the mean.</text>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="958" height="436" rx="12" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <rect x="2" y="2" width="956" height="44" rx="11" fill="#FFFFFF"/>
+  <line x1="1" y1="46" x2="959" y2="46" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="24" y="12" width="152" height="22" rx="6" fill="#F3EEFA" stroke="#D8C8F0" stroke-width="1"/>
+  <text x="100" y="27" text-anchor="middle" class="mono hdr-badge">CORE · FEATURE LAYER</text>
+  <text x="188" y="28" class="sans hdr-title">Feature Contracts, Shared Embeddings &amp; Masked Pooling</text>
+  <text x="936" y="28" text-anchor="end" class="mono hdr-mod">torch_rechub.basic.features · EmbeddingLayer</text>
+
+  <!-- Column Headers -->
+  <text x="24" y="72" class="sans col-hdr">1. Feature Declarations &amp; Input (x_dict)</text>
+  <text x="310" y="72" class="sans col-hdr">2. EmbeddingLayer Lookup &amp; Masking</text>
+  <text x="704" y="72" class="sans col-hdr">3. Output Tensors &amp; Fusion</text>
+
+  <!-- ==================== TRACK 1: DenseFeature ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="84" width="256" height="74" rx="8" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.3"/>
+  </g>
+  <text x="36" y="105" class="mono" font-size="11.5" font-weight="700" fill="#1E3A8A">DenseFeature("age")</text>
+  <rect x="216" y="91" width="52" height="18" rx="4" fill="#EFF6FF"/>
+  <text x="242" y="104" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#1D4ED8">Dense</text>
+  <text x="36" y="126" class="sans body-sm">Input: <tspan class="mono" font-weight="600" fill="#1D4ED8">float32</tspan> · shape <tspan class="mono" font-weight="600">(B,)</tspan> or <tspan class="mono" font-weight="600">(B, d)</tspan></text>
+  <text x="36" y="145" class="sans muted-sm">Scalars (embed_dim=1) or dense vectors</text>
+
+  <path d="M 280 121 L 304 121" fill="none" stroke="#3B82F6" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="310" y="84" width="362" height="74" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.3"/>
+  </g>
+  <text x="324" y="106" class="sans" font-size="11.8" font-weight="700" fill="#1E3A8A">Direct Float Projection (No Lookup Table)</text>
+  <text x="324" y="126" class="sans body-sm">Skips nn.Embedding; casts values to float32 directly</text>
+  <text x="324" y="146" class="mono" font-size="10.4" fill="#1D4ED8">Example: 28  ──▶  tensor([28.0], dtype=torch.float32)</text>
+
+  <path d="M 672 121 L 698 121" fill="none" stroke="#3B82F6" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- ==================== TRACK 2: SparseFeature ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="170" width="256" height="86" rx="8" fill="#FFFFFF" stroke="#C4B0EE" stroke-width="1.3"/>
+  </g>
+  <text x="36" y="191" class="mono" font-size="11.2" font-weight="700" fill="#563882">SparseFeature("movie_id")</text>
+  <rect x="218" y="177" width="50" height="18" rx="4" fill="#F3EEFA"/>
+  <text x="243" y="190" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#563882">Root</text>
+  <text x="36" y="212" class="sans body-sm">Input: <tspan class="mono" font-weight="600" fill="#563882">int64 ∈ [0, V)</tspan> · shape <tspan class="mono" font-weight="600">(B,)</tspan></text>
+  <text x="36" y="231" class="mono" font-size="9.8" fill="#475569">vocab_size=V, embed_dim=D, pad_idx=0</text>
+  <text x="36" y="247" class="sans" font-size="10" fill="#64748B">shared_with=None (owns embedding table)</text>
+
+  <path d="M 280 213 L 304 213" fill="none" stroke="#6D28D9" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="310" y="170" width="362" height="86" rx="8" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.3"/>
+  </g>
+  <text x="324" y="192" class="sans" font-size="11.6" font-weight="700" fill="#4C1D95">Shared Table nn.Embedding(V, D)</text>
+  <rect x="524" y="178" width="138" height="19" rx="4" fill="#EDE4FF"/>
+  <text x="593" y="191" text-anchor="middle" class="mono" font-size="9.5" font-weight="600" fill="#563882">embed_dict["movie_id"]</text>
+  <text x="324" y="213" class="sans body-sm">Init via RandomNormal / Xavier / Pretrained(weights)</text>
+  <text x="324" y="233" class="mono" font-size="10.5" font-weight="600" fill="#563882">O(1) row lookup: id = 3  ──▶  fetches row vector E[3]</text>
+  <text x="324" y="248" class="sans muted-sm">padding_idx=0 freezes row E[0] = 0 with zero gradient</text>
+
+  <path d="M 672 213 L 698 213" fill="none" stroke="#6D28D9" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <!-- Shared Weight Bridge between Track 3 & Track 2 -->
+  <path d="M 396 294 L 396 261" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="3.5 2.5" marker-end="url(#arr-purple)"/>
+  <rect x="406" y="264" width="248" height="22" rx="5" fill="#F3EEFA" stroke="#C4B0EE" stroke-width="1"/>
+  <text x="530" y="279" text-anchor="middle" class="mono" font-size="10.2" font-weight="600" fill="#563882">shared_with="movie_id" (reuses table E)</text>
+
+  <!-- ==================== TRACK 3: SequenceFeature ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="294" width="256" height="100" rx="8" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.3"/>
+  </g>
+  <text x="36" y="315" class="mono" font-size="11.2" font-weight="700" fill="#065F46">SequenceFeature("hist_id")</text>
+  <text x="36" y="334" class="sans body-sm">Input: padded <tspan class="mono" font-weight="600" fill="#047857">int64</tspan> · shape <tspan class="mono" font-weight="600">(B, L)</tspan></text>
+
+  <!-- Sequence sample tokens -->
+  <text x="36" y="358" class="sans muted-sm">Sample:</text>
+  <rect x="86" y="344" width="34" height="20" rx="4" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1"/>
+  <text x="103" y="358" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#047857">7</text>
+  <rect x="125" y="344" width="34" height="20" rx="4" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1"/>
+  <text x="142" y="358" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#047857">4</text>
+  <rect x="164" y="344" width="56" height="20" rx="4" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1"/>
+  <text x="192" y="358" text-anchor="middle" class="mono" font-size="10.2" font-weight="700" fill="#B45309">0 (pad)</text>
+
+  <text x="36" y="382" class="mono" font-size="9.5" fill="#047857">pooling="mean"|"sum"|"concat", pad_idx=0</text>
+
+  <path d="M 280 344 L 304 344" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <g filter="url(#shadow)">
+    <rect x="310" y="294" width="362" height="100" rx="8" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.3"/>
+  </g>
+  <!-- Step 3A: Lookup -->
+  <rect x="320" y="304" width="154" height="80" rx="6" fill="#FAF8FF" stroke="#DDD3F5" stroke-width="1"/>
+  <text x="329" y="322" class="sans" font-size="11" font-weight="700" fill="#563882">1. Shared Lookup</text>
+  <text x="329" y="341" class="mono" font-size="10.4" font-weight="600" fill="#4C1D95">[E[7], E[4], E[0]]</text>
+  <text x="329" y="358" class="mono" font-size="10.2" fill="#64748B">Shape: (B, L, D)</text>
+  <text x="329" y="375" class="sans" font-size="9.8" fill="#64748B">Aligned item space</text>
+
+  <path d="M 474 344 L 490 344" fill="none" stroke="#64748B" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+  <!-- Step 3B: InputMask & Pooling -->
+  <rect x="494" y="304" width="168" height="80" rx="6" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+  <text x="503" y="322" class="sans" font-size="11" font-weight="700" fill="#B45309">2. InputMask Pooling</text>
+  <text x="503" y="340" class="mono" font-size="10.4" font-weight="600" fill="#92400E">mask = [1, 1, 0]</text>
+  <text x="503" y="358" class="mono" font-size="10" fill="#047857">mean: (E[7]+E[4]) / 2</text>
+  <text x="503" y="375" class="sans" font-size="9.8" fill="#78350F">Ignores pad 0; safe 0-div</text>
+
+  <path d="M 672 344 L 698 344" fill="none" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== COLUMN 3: EmbeddingLayer Outputs ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="704" y="84" width="232" height="310" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
+  </g>
+
+  <!-- Out 1 -->
+  <rect x="716" y="94" width="208" height="54" rx="6" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="726" y="114" class="sans" font-size="11.2" font-weight="700" fill="#1E3A8A">Dense Float Tensor</text>
+  <text x="726" y="135" class="mono" font-size="10.5" font-weight="600" fill="#1D4ED8">(B, 1) or (B, d) · float32</text>
+
+  <!-- Out 2 -->
+  <rect x="716" y="182" width="208" height="62" rx="6" fill="#FAF8FF" stroke="#DDD3F5" stroke-width="1"/>
+  <text x="726" y="202" class="sans" font-size="11.2" font-weight="700" fill="#563882">Sparse Embedding</text>
+  <text x="726" y="221" class="mono" font-size="10.5" font-weight="600" fill="#4C1D95">(B, 1, D) · float32</text>
+  <text x="726" y="237" class="sans" font-size="9.8" fill="#64748B">Flattened if squeeze_dim=True</text>
+
+  <!-- Merge hint between boxes in Col 3 -->
+  <rect x="716" y="256" width="208" height="26" rx="5" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="820" y="273" text-anchor="middle" class="sans" font-size="10.2" font-weight="600" fill="#334155">Feeds FM / CrossNet / MLP / Attn</text>
+
+  <!-- Out 3 -->
+  <rect x="716" y="294" width="208" height="88" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="726" y="313" class="sans" font-size="11.2" font-weight="700" fill="#065F46">Pooled or Sequence Tensor</text>
+  <text x="726" y="333" class="mono" font-size="10.3" font-weight="600" fill="#047857">mean / sum ──▶ (B, 1, D)</text>
+  <text x="726" y="351" class="mono" font-size="10.3" font-weight="600" fill="#047857">concat     ──▶ (B, 1, L, D)</text>
+  <text x="726" y="370" class="sans" font-size="9.8" fill="#065F46">Two-tower MLP vs. DIN/DIEN attn</text>
+
+  <!-- Footer Bar -->
+  <line x1="24" y1="406" x2="936" y2="406" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="24" y="424" class="sans foot-note">Contract rule: set padding_idx=0 explicitly on SequenceFeature when histories are 0-padded (None only masks -1), and set vocab_size = max_id + 1.</text>
 </svg>
