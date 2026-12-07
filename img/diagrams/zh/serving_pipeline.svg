@@ -1,54 +1,165 @@
-<svg xmlns="http://www.w3.org/2000/svg" lang="zh-CN" xml:lang="zh-CN" width="720" height="512" viewBox="0 0 720 512" role="img" aria-labelledby="title desc">
-  <title id="title">一次电影推荐请求</title>
-  <desc id="desc">物品塔离线建索引，用户塔在线查候选 M91、M42。排序模型按用户和候选特征打分，按点击概率返回 M42、M91。</desc>
-  <style>
-    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif; fill: #152A43; }
-    .title { font-size:29px; font-weight:700 } .body { font-size:20px; font-weight:600 }
-    .copy { font-size:18px; fill:#40566C } .label { font-size:17px; font-weight:600; fill:#40566C }
-    .teal { fill:#006C67 } .orange { fill:#994519 }
-    .mono { font-family:Consolas, "Liberation Mono", monospace; font-size:19px; font-weight:600 }
-    .value { font-family:Consolas, "Liberation Mono", monospace; font-size:22px; font-weight:700 }
-  </style>
-  <rect x="0" y="0" width="720" height="512" rx="16" fill="#F8FAFC"/>
-  <text x="32" y="50" class="title" text-anchor="start">一次电影推荐请求</text>
-  <text x="32" y="81" class="copy" text-anchor="start">双塔模型找候选，排序模型估计点击概率。</text>
-  <rect x="32" y="102" width="656" height="92" rx="10" fill="#DDF3ED"/>
-  <text x="50" y="132" class="body teal" text-anchor="start">离线 · 更新电影目录时</text>
-  <text x="50" y="170" class="body" text-anchor="start">电影目录</text>
-  <path d="M193 163 L217 163" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M210 159 L217 163 L210 167" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="234" y="170" class="body" text-anchor="start">DSSM 物品塔</text>
-  <path d="M408 163 L433 163" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M426 159 L433 163 L426 167" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="450" y="170" class="body" text-anchor="start">索引 + 电影 ID 表</text>
-  <path d="M580 185 L580 243" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M584 236 L580 243 L576 236" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="47" y="228" class="body" text-anchor="start">在线 · 收到请求时</text>
-  <text x="50" y="270" class="body" text-anchor="start">画像和历史</text>
-  <path d="M193 263 L217 263" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M210 259 L217 263 L210 267" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="234" y="270" class="body" text-anchor="start">DSSM 用户塔</text>
-  <path d="M408 263 L433 263" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /><path d="M426 259 L433 263 L426 267" fill="none" stroke="#40566C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="450" y="270" class="body" text-anchor="start">查回两部候选电影</text>
-  <path d="M32 295 H688" fill="none" stroke="#CCD9DF" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-  <text x="32" y="333" class="body" text-anchor="start">用用户和候选电影的特征重新打分</text>
-  <text x="32" y="368" class="label" text-anchor="start">召回顺序</text>
-  <text x="435" y="368" class="label" text-anchor="start">返回顺序</text>
-  <text x="656" y="368" class="label" text-anchor="end">点击概率</text>
-  <rect x="32" y="383" width="138" height="35" rx="5" fill="#DDF3ED"/>
-  <rect x="32" y="429" width="138" height="35" rx="5" fill="#FFF0DF"/>
-  <text x="46" y="407" class="label" text-anchor="start">1</text>
-  <text x="81" y="408" class="value teal" text-anchor="start">M91</text>
-  <text x="46" y="453" class="label" text-anchor="start">2</text>
-  <text x="81" y="454" class="value orange" text-anchor="start">M42</text>
-  <path d="M170 400 H206 C272 400 309 447 382 447 H423" fill="none" stroke="#006C67" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M170 446 H206 C274 446 307 400 382 400 H423" fill="none" stroke="#F8FAFC" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" />
-  <path d="M170 446 H206 C274 446 307 400 382 400 H423" fill="none" stroke="#994519" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-  <circle cx="422" cy="400" r="4" fill="#994519" stroke="none" stroke-width="0"/>
-  <circle cx="422" cy="447" r="4" fill="#006C67" stroke="none" stroke-width="0"/>
-  <rect x="435" y="383" width="229" height="35" rx="5" fill="#FFF0DF"/>
-  <rect x="435" y="429" width="229" height="35" rx="5" fill="#DDF3ED"/>
-  <text x="451" y="407" class="label" text-anchor="start">1</text>
-  <text x="485" y="408" class="value orange" text-anchor="start">M42</text>
-  <text x="650" y="408" class="value orange" text-anchor="end">0.81</text>
-  <text x="451" y="453" class="label" text-anchor="start">2</text>
-  <text x="485" y="454" class="value teal" text-anchor="start">M91</text>
-  <text x="650" y="454" class="value teal" text-anchor="end">0.38</text>
-  <text x="32" y="493" class="copy" text-anchor="start">分数为示意值。请求处理与特征拼接由业务服务完成。</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="452" viewBox="0 0 960 452" lang="zh-CN" xml:lang="zh-CN" role="img" aria-labelledby="title desc">
+  <title id="title">Torch-RecHub 工业级推荐部署架构：离线向量建库、在线双塔召回与 ONNX 精排推理</title>
+  <desc id="desc">展示离线周期性运行物品塔构建 ANN 向量索引与版本化产物仓（item.index、item_ids.npy、vocabs、scaler、ONNX 模型），以及在线服务接收实时请求后依次执行用户塔单次推理、ANN 毫秒级召回与 ONNX Runtime 批量精排打分的完整两阶段架构。</desc>
+  <defs>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .hdr-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+      .hdr-badge { font-size: 10.5px; font-weight: 700; fill: #563882; letter-spacing: 0.04em; }
+      .hdr-mod { font-size: 11.5px; fill: #64748B; }
+      .body-sm { font-size: 10.5px; fill: #334155; }
+      .muted-sm { font-size: 10px; fill: #64748B; }
+      .foot-note { font-size: 11px; fill: #64748B; }
+    </style>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="958" height="450" rx="12" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <rect x="2" y="2" width="956" height="44" rx="11" fill="#FFFFFF"/>
+  <line x1="1" y1="46" x2="959" y2="46" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="24" y="12" width="166" height="22" rx="6" fill="#F3EEFA" stroke="#D8C8F0" stroke-width="1"/>
+  <text x="107" y="27" text-anchor="middle" class="mono hdr-badge">SERVING · ARCHITECTURE</text>
+  <text x="202" y="28" class="sans hdr-title">生产部署双链路架构：离线向量建库、在线双塔召回与 ONNX 精排</text>
+  <text x="936" y="28" text-anchor="end" class="mono hdr-mod">torch_rechub.serving · onnxruntime</text>
+
+  <!-- ==================== SWIMLANE 1: OFFLINE INDEXING ==================== -->
+  <rect x="24" y="58" width="912" height="122" rx="10" fill="#F4F6FA" stroke="#CBD5E1" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <rect x="36" y="66" width="84" height="19" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="78" y="79" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#065F46">离线构建域</text>
+  <text x="130" y="80" class="sans" font-size="12" font-weight="700" fill="#1E293B">周期性物品表征提取、ANN 向量建库与版本化部署产物归档</text>
+
+  <!-- Node O1 -->
+  <g filter="url(#shadow)">
+    <rect x="36" y="92" width="188" height="76" rx="7" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  </g>
+  <text x="47" y="112" class="sans" font-size="11.5" font-weight="700" fill="#0F172A">候选物品库与预处理元数据</text>
+  <text x="47" y="131" class="sans body-sm">• 全量物品特征 (固定原始行序)</text>
+  <text x="47" y="148" class="mono" font-size="10.2" fill="#475569">• 固化词表 vocabs &amp; scaler</text>
+
+  <path d="M 224 130 L 246 130" fill="none" stroke="#6D28D9" stroke-width="1.7" marker-end="url(#arr-purple)"/>
+
+  <!-- Node O2 -->
+  <g filter="url(#shadow)">
+    <rect x="252" y="92" width="198" height="76" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  </g>
+  <text x="263" y="112" class="sans" font-size="11.5" font-weight="700" fill="#563882">双塔 · 物品塔离线批量推理</text>
+  <text x="263" y="131" class="mono" font-size="10.3" font-weight="600" fill="#4C1D95">item_tower.onnx (mode="item")</text>
+  <text x="263" y="149" class="sans body-sm">产出 L2 归一化向量矩阵 <tspan class="mono" font-weight="600">(N, D)</tspan></text>
+
+  <path d="M 450 130 L 472 130" fill="none" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-teal)"/>
+
+  <!-- Node O3 -->
+  <g filter="url(#shadow)">
+    <rect x="478" y="92" width="194" height="76" rx="7" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+  </g>
+  <text x="489" y="112" class="sans" font-size="11.5" font-weight="700" fill="#065F46">构建 ANN 近似最近邻索引</text>
+  <text x="489" y="131" class="mono" font-size="10.3" font-weight="600" fill="#047857">builder_factory("faiss"|...)</text>
+  <text x="489" y="149" class="sans body-sm">HNSW / IVF / 投影树建库序列化</text>
+
+  <path d="M 672 130 L 694 130" fill="none" stroke="#D97706" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+
+  <!-- Node O4: Artifact Bundle -->
+  <g filter="url(#shadow)">
+    <rect x="700" y="92" width="224" height="76" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.3"/>
+  </g>
+  <text x="711" y="111" class="sans" font-size="11.5" font-weight="700" fill="#92400E">成套归档部署产物 (同版本号)</text>
+  <text x="711" y="129" class="mono" font-size="10.2" font-weight="600" fill="#B45309">1. item.index + item_ids.npy</text>
+  <text x="711" y="145" class="mono" font-size="10.2" font-weight="600" fill="#B45309">2. user_tower &amp; ranking.onnx</text>
+  <text x="711" y="161" class="mono" font-size="10.2" fill="#78350F">3. 特征编码 vocabs + scaler</text>
+
+  <!-- Artifact Delivery Bridges (Offline -> Online) -->
+  <path d="M 760 168 L 760 190 L 481 190 L 481 240" fill="none" stroke="#059669" stroke-width="1.4" stroke-dasharray="3.5 2.5" marker-end="url(#arr-teal)"/>
+  <rect x="526" y="181" width="166" height="17" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.9"/>
+  <text x="609" y="193" text-anchor="middle" class="mono" font-size="9.8" font-weight="600" fill="#065F46">加载 item.index + item_ids</text>
+
+  <path d="M 852 168 L 852 190 L 683 190 L 683 240" fill="none" stroke="#6D28D9" stroke-width="1.4" stroke-dasharray="3.5 2.5" marker-end="url(#arr-purple)"/>
+  <rect x="708" y="181" width="136" height="17" rx="4" fill="#FAF8FF" stroke="#DDD3F5" stroke-width="0.9"/>
+  <text x="776" y="193" text-anchor="middle" class="mono" font-size="9.8" font-weight="600" fill="#563882">热加载 ONNX 与词表</text>
+
+  <!-- ==================== SWIMLANE 2: ONLINE SERVING ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="204" width="912" height="202" rx="10" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.4"/>
+  </g>
+  <rect x="36" y="213" width="84" height="19" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="78" y="226" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#1D4ED8">在线服务域</text>
+  <text x="130" y="227" class="sans" font-size="12" font-weight="700" fill="#1E3A8A">实时请求毫秒级两阶段链路：单塔 ANN 候选召回  ──▶  特征拼接与 ONNX Runtime 批量精排</text>
+
+  <!-- Node R1: Request & Feature Encoding -->
+  <rect x="36" y="242" width="150" height="112" rx="7" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.2"/>
+  <text x="46" y="261" class="sans" font-size="11.3" font-weight="700" fill="#1E3A8A">① 请求与特征编码</text>
+  <text x="46" y="280" class="sans body-sm">读取用户画像与实时</text>
+  <text x="46" y="296" class="sans body-sm">行为序列，严格复用</text>
+  <text x="46" y="314" class="mono" font-size="10.2" font-weight="600" fill="#1D4ED8">vocabs + scaler</text>
+  <text x="46" y="332" class="sans muted-sm">完成 ID 映射与定长填充</text>
+
+  <path d="M 186 298 L 204 298" fill="none" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+
+  <!-- Node R2: User Tower -->
+  <rect x="210" y="242" width="160" height="112" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  <text x="220" y="261" class="sans" font-size="11.3" font-weight="700" fill="#563882">② 用户塔单次推理</text>
+  <text x="220" y="281" class="mono" font-size="10.5" font-weight="700" fill="#4C1D95">user_tower.onnx</text>
+  <text x="220" y="299" class="sans body-sm">仅传入 user_features</text>
+  <text x="220" y="316" class="sans body-sm">单次前向产出查询向量:</text>
+  <text x="220" y="335" class="mono" font-size="10.5" font-weight="600" fill="#563882">user_emb: (1, D)</text>
+
+  <path d="M 370 298 L 388 298" fill="none" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-teal)"/>
+
+  <!-- Node R3: ANN Query & ID Restore -->
+  <rect x="394" y="242" width="174" height="112" rx="7" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2"/>
+  <text x="404" y="261" class="sans" font-size="11.3" font-weight="700" fill="#065F46">③ ANN 候选检索</text>
+  <text x="404" y="281" class="mono" font-size="10.3" font-weight="700" fill="#047857">indexer.query(top_k=K)</text>
+  <text x="404" y="299" class="sans body-sm">毫秒级召回 Top-K 行号</text>
+  <text x="404" y="317" class="mono" font-size="10.2" fill="#065F46">item_ids[row_ids]</text>
+  <text x="404" y="335" class="sans" font-size="10.3" font-weight="600" fill="#047857">还原 K 个业务候选 item_id</text>
+
+  <path d="M 568 298 L 586 298" fill="none" stroke="#6D28D9" stroke-width="1.7" marker-end="url(#arr-purple)"/>
+
+  <!-- Node R4: Feature Join & Ranking ONNX -->
+  <rect x="592" y="242" width="182" height="112" rx="7" fill="#FAF8FF" stroke="#C4B0EE" stroke-width="1.2"/>
+  <text x="602" y="261" class="sans" font-size="11.3" font-weight="700" fill="#563882">④ 特征拼接与批量精排</text>
+  <text x="602" y="280" class="sans body-sm">组装用户 × K 个候选特征批次</text>
+  <text x="602" y="299" class="mono" font-size="10.5" font-weight="700" fill="#4C1D95">ranking_model.onnx</text>
+  <text x="602" y="317" class="mono" font-size="10.2" fill="#6D28D9">ORT (FP32 / INT8 / FP16)</text>
+  <text x="602" y="335" class="sans body-sm">输出 K 个候选 CTR / CVR 概率</text>
+
+  <path d="M 774 298 L 792 298" fill="none" stroke="#D97706" stroke-width="1.7" marker-end="url(#arr-amber)"/>
+
+  <!-- Node R5: Top-N Response -->
+  <rect x="798" y="242" width="126" height="112" rx="7" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+  <text x="808" y="261" class="sans" font-size="11.3" font-weight="700" fill="#92400E">⑤ 重排截断返回</text>
+  <text x="808" y="281" class="sans body-sm">按预估点击率或</text>
+  <text x="808" y="298" class="sans body-sm">多目标融合分降序</text>
+  <text x="808" y="318" class="sans" font-size="10.6" font-weight="700" fill="#B45309">输出 Top-N 列表</text>
+  <text x="808" y="335" class="sans muted-sm">返回上游业务网关</text>
+
+  <!-- Funnel Bar inside Online Swimlane -->
+  <rect x="36" y="364" width="888" height="30" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="480" y="383" text-anchor="middle" class="sans" font-size="10.8" font-weight="600" fill="#334155">
+    推荐漏斗规模收敛： 全库物品 <tspan class="mono" fill="#047857">N (10⁵~10⁷)</tspan>  ──[ 双塔 ANN 向量召回 ]──▶  候选集 <tspan class="mono" fill="#563882">K (10²~10³)</tspan>  ──[ ONNX 批量精排 ]──▶  曝光返回 <tspan class="mono" fill="#B45309">Top-N (10~50)</tspan>
+  </text>
+
+  <!-- Footer Bar -->
+  <line x1="24" y1="418" x2="936" y2="418" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="24" y="436" class="sans foot-note">特征与索引防穿越规范：线上特征拼接与离线训练须绑定同一套 vocabs / scaler；更新 item.index 时须原子替换同序 item_ids.npy 映射表。</text>
 </svg>
