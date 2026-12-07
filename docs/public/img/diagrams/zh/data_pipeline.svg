@@ -1,66 +1,179 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="502" viewBox="0 0 720 502" lang="zh" xml:lang="zh" role="img" aria-labelledby="title desc">
-  <title id="title">两条曝光记录怎样组成一个 batch</title>
-  <desc id="desc">第一条记录有年龄 28、候选电影 3、历史 [7, 4, 0]、点击标签 1，第二条有年龄 41、候选电影 9、历史 [5, 0, 0]、标签 0。DataLoader 逐列堆叠为 (x_dict, y)，两个标量字段和标签的形状都是 [2]，历史的形状是 [2, 3]。</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="428" viewBox="0 0 960 428" lang="zh-CN" xml:lang="zh-CN" role="img" aria-labelledby="title desc">
+  <title id="title">Torch-RecHub 多源数据接入与标准化批次构建流水线</title>
+  <desc id="desc">展示单机内存数据（DataFrame/NumPy 经 TorchDataset 与 DataGenerator/MatchDataGenerator/SequenceDataGenerator）与大规模分布式 Parquet 分片（经 PyArrow Scanner 与 ParquetIterableDataset）两条接入路径，统一经 PyTorch DataLoader 产出标准化批次张量 (x_dict, y) 送入四大训练器。</desc>
   <defs>
     <style>
-      text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #152A43; }
-      .title { font-size: 29px; font-weight: 700; }
-      .sub, .label, .muted { fill: #40566C; }
-      .sub { font-size: 18px; }
-      .label { font-size: 17px; font-weight: 600; }
-      .muted { font-size: 17px; }
-      .mono, .mono-sm, .num { font-family: Consolas, "Liberation Mono", Menlo, monospace; }
-      .mono { font-size: 20px; }
-      .mono-sm { font-size: 18px; }
-      .num { font-size: 23px; font-weight: 600; }
-      .teal { fill: #006C67; }
-      .amber { fill: #994519; }
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+      .mono { font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .hdr-title { font-size: 15px; font-weight: 700; fill: #0F172A; }
+      .hdr-badge { font-size: 10.5px; font-weight: 700; fill: #563882; letter-spacing: 0.04em; }
+      .hdr-mod { font-size: 11.5px; fill: #64748B; }
+      .col-hdr { font-size: 12.5px; font-weight: 700; fill: #334155; }
+      .card-title-blue { font-size: 13px; font-weight: 700; fill: #1E3A8A; }
+      .card-title-teal { font-size: 13px; font-weight: 700; fill: #065F46; }
+      .card-title-purple { font-size: 12.5px; font-weight: 700; fill: #4C1D95; }
+      .pill-text-blue { font-size: 10px; font-weight: 700; fill: #1D4ED8; }
+      .pill-text-teal { font-size: 10px; font-weight: 700; fill: #047857; }
+      .code-dark { font-size: 11.5px; font-weight: 600; fill: #0F172A; }
+      .code-blue { font-size: 11.2px; font-weight: 600; fill: #1D4ED8; }
+      .code-purple { font-size: 11.5px; font-weight: 700; fill: #563882; }
+      .code-teal { font-size: 11.2px; font-weight: 700; fill: #047857; }
+      .code-amber { font-size: 11.2px; font-weight: 700; fill: #B45309; }
+      .body-sm { font-size: 11px; fill: #334155; }
+      .muted-sm { font-size: 10.5px; fill: #64748B; }
+      .foot-note { font-size: 11px; fill: #64748B; }
     </style>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#3B82F6"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#10B981"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#6D28D9"/>
+    </marker>
   </defs>
-  <rect x="1" y="1" width="718" height="500" rx="16" fill="#F8FAFC" stroke="#D5DFE5"/>
-  <text x="32" y="51" class="title">两条曝光记录怎样组成一个 batch</text>
-  <text x="32" y="84" class="sub">每行是一次展示。历史已补到 3 个位置，1 表示点击，0 表示未点击。</text>
-  <rect x="32" y="106" width="465" height="119" rx="6" fill="#FFFFFF"/>
-  <rect x="500" y="106" width="188" height="119" rx="6" fill="#FFF0DF"/>
-  <rect x="32" y="106" width="465" height="34" rx="5" fill="#DDF3ED"/>
-  <text x="82" y="130" class="mono-sm teal" text-anchor="middle">age</text>
-  <text x="199" y="130" class="mono-sm teal" text-anchor="middle">movie_id</text>
-  <text x="379" y="130" class="mono-sm teal" text-anchor="middle">hist_movie_id</text>
-  <text x="594" y="130" class="mono-sm amber" text-anchor="middle">label</text>
-  <text x="82" y="170" class="mono" text-anchor="middle">28</text>
-  <text x="199" y="170" class="mono" text-anchor="middle">3</text>
-  <text x="379" y="170" class="mono" text-anchor="middle">[7, 4, 0]</text>
-  <text x="594" y="170" class="mono amber" text-anchor="middle">1</text>
-  <text x="82" y="209" class="mono" text-anchor="middle">41</text>
-  <text x="199" y="209" class="mono" text-anchor="middle">9</text>
-  <text x="379" y="209" class="mono" text-anchor="middle">[5, 0, 0]</text>
-  <text x="594" y="209" class="mono amber" text-anchor="middle">0</text>
-  <path d="M40 184 H489 M508 184 H680" fill="none" stroke="#D6DDE0" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M40 224 H489" fill="none" stroke="#B6CDCB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M508 224 H680" fill="none" stroke="#E5C7A8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M264 226 v24 m-6 -6 6 6 6 -6" fill="none" stroke="#006C67" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M594 226 v24 m-6 -6 6 6 6 -6" fill="none" stroke="#994519" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="283" class="num teal">x_dict</text>
-  <text x="151" y="283" class="label">特征张量</text>
-  <text x="489" y="283" class="label" text-anchor="end">形状</text>
-  <text x="509" y="283" class="num amber">y</text>
-  <text x="544" y="283" class="label">标签</text>
-  <text x="688" y="283" class="label" text-anchor="end">形状</text>
-  <path d="M32 297 H489" fill="none" stroke="#8DBCB6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M509 297 H688" fill="none" stroke="#DDB797" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="328" class="mono-sm">age</text>
-  <text x="195" y="328" class="mono">[28, 41]</text>
-  <text x="489" y="328" class="mono-sm muted" text-anchor="end">[2]</text>
-  <text x="32" y="365" class="mono-sm">movie_id</text>
-  <text x="195" y="365" class="mono">[3, 9]</text>
-  <text x="489" y="365" class="mono-sm muted" text-anchor="end">[2]</text>
-  <text x="32" y="402" class="mono-sm">hist_movie_id</text>
-  <text x="195" y="402" class="mono">[[7, 4, 0],</text>
-  <text x="207" y="426" class="mono">[5, 0, 0]]</text>
-  <text x="489" y="402" class="mono-sm muted" text-anchor="end">[2, 3]</text>
-  <text x="509" y="328" class="mono amber">[1, 0]</text>
-  <text x="688" y="328" class="mono-sm muted" text-anchor="end">[2]</text>
-  <path d="M32 445 H688" fill="none" stroke="#CBD7DE" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <text x="32" y="477" class="mono-sm">(x_dict, y)</text>
-  <text x="184" y="477" class="muted">第一维 2 是样本数，历史的第二维 3 是序列长度。</text>
+
+  <!-- Outer Frame -->
+  <rect x="1" y="1" width="958" height="426" rx="12" fill="#FAFBFD" stroke="#E2E8F0" stroke-width="1.5"/>
+
+  <!-- Top Header Bar -->
+  <rect x="2" y="2" width="956" height="44" rx="11" fill="#FFFFFF"/>
+  <line x1="1" y1="46" x2="959" y2="46" stroke="#E2E8F0" stroke-width="1.2"/>
+  <rect x="24" y="12" width="136" height="22" rx="6" fill="#F3EEFA" stroke="#D8C8F0" stroke-width="1"/>
+  <text x="92" y="27" text-anchor="middle" class="mono hdr-badge">CORE · DATA LAYER</text>
+  <text x="172" y="28" class="sans hdr-title">多源数据接入与标准化训练批次构建流水线</text>
+  <text x="936" y="28" text-anchor="end" class="mono hdr-mod">torch_rechub.utils.data · data.dataset</text>
+
+  <!-- Column Titles -->
+  <text x="24" y="73" class="sans col-hdr">1. 数据源与特征预处理</text>
+  <text x="322" y="73" class="sans col-hdr">2. 数据集封装与任务专用生成器</text>
+  <text x="664" y="73" class="sans col-hdr">3. 标准化批次张量契约 (Batch)</text>
+
+  <!-- ==================== COLUMN 1 ==================== -->
+  <!-- Card 1A: In-Memory Data -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="86" width="264" height="154" rx="9" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.3"/>
+  </g>
+  <text x="36" y="109" class="sans card-title-blue">路径 A · 单机内存结构化数据</text>
+  <rect x="218" y="94" width="58" height="19" rx="4" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="247" y="107" text-anchor="middle" class="mono pill-text-blue">In-Memory</text>
+
+  <rect x="36" y="120" width="240" height="46" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="46" y="138" class="mono code-dark">DataFrame / NumPy Dict</text>
+  <text x="46" y="156" class="sans muted-sm">连续整数索引对齐 · 类别编码与归一化</text>
+
+  <rect x="36" y="174" width="240" height="54" rx="6" fill="#EFF6FF" stroke="#DBEAFE" stroke-width="1"/>
+  <text x="46" y="193" class="mono code-blue">df_to_dict() · pad_sequences()</text>
+  <text x="46" y="211" class="mono" font-size="10.8" fill="#2563EB">generate_seq_feature[_match]()</text>
+  <text x="46" y="223" class="sans" font-size="9.8" fill="#64748B">构建历史行为定长序列与正负采样样本</text>
+
+  <!-- Card 1B: Streaming Parquet Data -->
+  <g filter="url(#shadow)">
+    <rect x="24" y="254" width="264" height="132" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.3"/>
+  </g>
+  <text x="36" y="277" class="sans card-title-teal">路径 B · 海量分布式分片文件</text>
+  <rect x="216" y="262" width="60" height="19" rx="4" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="246" y="275" text-anchor="middle" class="mono pill-text-teal">Streaming</text>
+
+  <rect x="36" y="288" width="240" height="46" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="46" y="306" class="mono code-dark">Spark / Flink Parquet 分片</text>
+  <text x="46" y="324" class="sans muted-sm">数十至百 GB 离线特征文件 (*.parquet)</text>
+
+  <rect x="36" y="342" width="240" height="34" rx="6" fill="#ECFDF5" stroke="#D1FAE5" stroke-width="1"/>
+  <text x="46" y="363" class="sans" font-size="11" font-weight="600" fill="#047857">PyArrow Scanner 按批流式扫描 (免 OOM)</text>
+
+  <!-- Arrows Col 1 -> Col 2 -->
+  <path d="M 288 163 L 316 163" fill="none" stroke="#3B82F6" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+  <path d="M 288 328 L 316 328" fill="none" stroke="#10B981" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+
+  <!-- ==================== COLUMN 2 ==================== -->
+  <!-- Card 2A: TorchDataset & Task Generators -->
+  <g filter="url(#shadow)">
+    <rect x="322" y="86" width="306" height="192" rx="9" fill="#FFFFFF" stroke="#C4B0EE" stroke-width="1.3"/>
+  </g>
+  <rect x="323" y="87" width="304" height="30" rx="8" fill="#F5F0FF"/>
+  <line x1="323" y1="117" x2="627" y2="117" stroke="#E5DCFA" stroke-width="1"/>
+  <text x="475" y="106" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#4C1D95">TorchDataset(x, y) / PredictDataset(x)</text>
+
+  <!-- Generator 1 -->
+  <rect x="334" y="125" width="282" height="44" rx="6" fill="#FAF8FF" stroke="#E5DCFA" stroke-width="1"/>
+  <text x="344" y="143" class="mono code-purple">DataGenerator</text>
+  <text x="606" y="143" text-anchor="end" class="sans" font-size="10.5" font-weight="600" fill="#563882">排序 / 多任务学习</text>
+  <text x="344" y="160" class="sans muted-sm">支持随机比例或预切分 → train / val / test_dl</text>
+
+  <!-- Generator 2 -->
+  <rect x="334" y="175" width="282" height="44" rx="6" fill="#FAF8FF" stroke="#E5DCFA" stroke-width="1"/>
+  <text x="344" y="193" class="mono code-purple">MatchDataGenerator</text>
+  <text x="606" y="193" text-anchor="end" class="sans" font-size="10.5" font-weight="600" fill="#563882">双塔 / 序列召回</text>
+  <text x="344" y="210" class="sans muted-sm">产出 train / test_user / item_dl (评估保序)</text>
+
+  <!-- Generator 3 -->
+  <rect x="334" y="225" width="282" height="44" rx="6" fill="#FAF8FF" stroke="#E5DCFA" stroke-width="1"/>
+  <text x="344" y="243" class="mono code-purple">SequenceDataGenerator</text>
+  <text x="606" y="243" text-anchor="end" class="sans" font-size="10.5" font-weight="600" fill="#563882">生成式自回归推荐</text>
+  <text x="344" y="260" class="sans muted-sm">对齐切分 tokens / pos / time_diffs / targets</text>
+
+  <!-- Card 2B: ParquetIterableDataset -->
+  <g filter="url(#shadow)">
+    <rect x="322" y="288" width="306" height="98" rx="9" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.3"/>
+  </g>
+  <text x="335" y="310" class="mono code-teal" font-size="12">ParquetIterableDataset</text>
+  <text x="615" y="310" text-anchor="end" class="mono pill-text-teal">bigdata</text>
+  <text x="335" y="330" class="sans body-sm">• 多 Worker 进程自动按文件分片均衡并行读取</text>
+  <text x="335" y="348" class="sans body-sm">• 单次迭代已产出完整批次，外层加载器需指定：</text>
+  <rect x="335" y="356" width="280" height="22" rx="4" fill="#ECFDF5"/>
+  <text x="475" y="371" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#065F46">DataLoader(ds, batch_size=None, collate_fn)</text>
+
+  <!-- Arrows Col 2 -> Col 3 -->
+  <path d="M 628 182 L 646 182 L 646 218 L 658 218" fill="none" stroke="#6D28D9" stroke-width="1.8" marker-end="url(#arrow-purple)"/>
+  <path d="M 628 337 L 646 337 L 646 252 L 658 252" fill="none" stroke="#10B981" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+
+  <!-- ==================== COLUMN 3 ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="664" y="86" width="272" height="300" rx="9" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.4"/>
+  </g>
+  <rect x="665" y="87" width="270" height="31" rx="8" fill="#F1F5F9"/>
+  <line x1="665" y1="118" x2="935" y2="118" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="677" y="107" class="sans" font-size="12" font-weight="700" fill="#0F172A">PyTorch DataLoader</text>
+  <text x="923" y="107" text-anchor="end" class="mono code-purple">(x_dict, y)</text>
+
+  <!-- x_dict subcard -->
+  <rect x="676" y="127" width="248" height="132" rx="7" fill="#FAF8FF" stroke="#DDD3F5" stroke-width="1.1"/>
+  <text x="687" y="146" class="mono code-purple">x_dict</text>
+  <text x="738" y="146" class="sans" font-size="11" font-weight="600" fill="#475569">特征张量字典 (按列名索引)</text>
+  <line x1="686" y1="154" x2="914" y2="154" stroke="#E9E2FA" stroke-width="1"/>
+
+  <text x="687" y="173" class="mono" font-size="11" font-weight="600" fill="#1E293B">"age"</text>
+  <text x="782" y="173" class="mono" font-size="10.8" fill="#64748B">float32</text>
+  <text x="913" y="173" text-anchor="end" class="mono code-purple">(B,)</text>
+
+  <text x="687" y="196" class="mono" font-size="11" font-weight="600" fill="#1E293B">"movie_id"</text>
+  <text x="782" y="196" class="mono" font-size="10.8" fill="#64748B">int64</text>
+  <text x="913" y="196" text-anchor="end" class="mono code-purple">(B,)</text>
+
+  <text x="687" y="219" class="mono" font-size="11" font-weight="600" fill="#1E293B">"hist_id"</text>
+  <text x="782" y="219" class="mono" font-size="10.8" fill="#64748B">int64</text>
+  <text x="913" y="219" text-anchor="end" class="mono code-purple">(B, L)</text>
+
+  <rect x="686" y="231" width="228" height="20" rx="4" fill="#F1ECF9"/>
+  <text x="800" y="245" text-anchor="middle" class="sans" font-size="10" fill="#563882">键名对齐 Feature.name · 0 为序列补位</text>
+
+  <!-- y subcard -->
+  <rect x="676" y="268" width="248" height="72" rx="7" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.1"/>
+  <text x="687" y="287" class="mono code-amber">y</text>
+  <text x="703" y="287" class="sans" font-size="11" font-weight="600" fill="#78350F">监督标签 / 序列自回归四元组</text>
+  <text x="687" y="307" class="mono" font-size="10.1" fill="#92400E">单任务 (B,) · 多任务 (B, T) [float32]</text>
+  <text x="687" y="326" class="mono" font-size="10" fill="#B45309">序列: (tokens, pos, dt, targets)</text>
+
+  <!-- Downstream Trainers bar -->
+  <rect x="676" y="348" width="248" height="28" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="800" y="366" text-anchor="middle" class="sans" font-size="11" font-weight="700" fill="#1E293B">直连 CTR / Match / MTL / SeqTrainer</text>
+
+  <!-- Footer Bar -->
+  <line x1="24" y1="398" x2="936" y2="398" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="24" y="415" class="sans foot-note">数据顺序契约：训练集默认开启 shuffle=True 打乱样本；验证集、测试集及双塔向量提取加载器固定 shuffle=False，确保输出表征与原始样本行号严格一致。</text>
 </svg>
