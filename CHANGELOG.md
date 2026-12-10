@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.1] - 2026-12-10
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### 📝 文档更新 / Documentation
+* Add localized project framework diagrams by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/297
+* docs: refresh bilingual READMEs and installation guides by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/299
+* Add full-dataset benchmark suites by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/301
+### 🔄 其他变更 / Other Changes
+* feat(hstu): 默认使用每用户最近序列采样，减少训练前缀展开 by @yinpu in https://github.com/datawhalechina/torch-rechub/pull/296
+* Redesign documentation and tutorials && Migrate bilingual documentation to Blume 2.2.7 by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/302
+* Serve documentation pages directly for legacy GitHub Pages URLs by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/303
+* Redesign bilingual documentation architecture SVG diagrams by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/304
+
+
+**Full Changelog**: https://github.com/datawhalechina/torch-rechub/compare/v1.0.0...v1.0.1
+
 ## [1.0.0] - 2026-11-06
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
