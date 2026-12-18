@@ -126,3 +126,24 @@ def test_din_context_features(context, tmp_path):
         model.load_state_dict(torch.load(tmp_path / "model.pth", weights_only=True))
         torch.testing.assert_close(model(x), expected)
         assert model({name: values[:1] for name, values in x.items()}).shape == (1,)
+
+
+def test_afm_weights_each_field_pair():
+    features = [SparseFeature(name, 2, 1) for name in ("a", "b", "c")]
+    model = ranking.AFM(features, embed_dim=1, t=1)
+    with torch.no_grad():
+        model.linear.fc.weight.zero_()
+        model.linear.fc.bias.zero_()
+        for feature, value in zip(features, [0.5, 1., 2.]):
+            model.embedding.embed_dict[feature.name].weight.fill_(value)
+        model.attention_liner.weight.fill_(1.)
+        model.attention_liner.bias.zero_()
+        model.h.fill_(1.)
+        model.p.fill_(1.)
+
+    prediction = model({feature.name: torch.tensor([1]) for feature in features})
+    pairs = torch.tensor([0.5, 1., 2.])
+    expected = torch.sigmoid(torch.dot(pairs.softmax(0), pairs))
+    torch.testing.assert_close(prediction, expected.view(1))
+    prediction.backward()
+    assert model.h.grad.item() > 0
