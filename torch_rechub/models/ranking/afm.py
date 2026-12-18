@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.nn import Parameter, init
 
-from ...basic.layers import FM, LR, MLP, EmbeddingLayer
+from ...basic.layers import LR, EmbeddingLayer
 
 
 class AFM(nn.Module):
@@ -28,7 +28,7 @@ class AFM(nn.Module):
         self.embed_dim = embed_dim
         self.fm_dims = sum([fea.embed_dim for fea in fm_features])
         self.linear = LR(self.fm_dims)  # 1-odrder interaction
-        self.fm = FM(reduce_sum=False)  # 2-odrder interaction
+        self.register_buffer("pair_indices", torch.triu_indices(len(fm_features), len(fm_features), offset=1), persistent=False)
         self.embedding = EmbeddingLayer(fm_features)
 
         # 注意力计算中的线性层
@@ -39,27 +39,16 @@ class AFM(nn.Module):
         self.p = init.xavier_uniform_(Parameter(torch.empty(self.embed_dim, 1)))
 
     def attention(self, y_fm):
-        # embs: [ batch_size, k ]
-        # [ batch_size, t ]
-        y_fm = self.attention_liner(y_fm)
-        # [ batch_size, t ]
-        y_fm = torch.relu(y_fm)
-        # [ batch_size, 1 ]
-        y_fm = torch.matmul(y_fm, self.h)
-        # [ batch_size, 1 ]
-        atts = torch.softmax(y_fm, dim=1)
-        return atts
+        # Normalize over field pairs within each sample.
+        hidden = torch.relu(self.attention_liner(y_fm))
+        return torch.softmax(torch.matmul(hidden, self.h), dim=1)
 
     def forward(self, x):
-        # [batch_size, num_fields, embed_dim]
         input_fm = self.embedding(x, self.fm_features, squeeze_dim=False)
-
         y_linear = self.linear(input_fm.flatten(start_dim=1))
-        y_fm = self.fm(input_fm)
-        # 得到注意力
-        atts = self.attention(y_fm)
-        # [ batch_size, 1 ]
-        outs = torch.matmul(atts * y_fm, self.p)
-        # print(y_linear.size(), outs.size())
-        y = y_linear + outs
+
+        row, col = self.pair_indices
+        interactions = input_fm[:, row] * input_fm[:, col]  # [batch_size, num_pairs, embed_dim]
+        pooled = (self.attention(interactions) * interactions).sum(dim=1)
+        y = y_linear + torch.matmul(pooled, self.p)
         return torch.sigmoid(y.squeeze(1))
