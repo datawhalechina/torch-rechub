@@ -86,7 +86,7 @@ class HingeLoss(torch.nn.Module):
         loss = torch.maximum(torch.max(neg_score, dim=-1).values - pos_score + self.margin, torch.tensor([0]).type_as(pos_score))
         if self.n_items is not None:
             impostors = neg_score - pos_score.view(-1, 1) + self.margin > 0
-            rank = torch.mean(impostors, -1) * self.n_items
+            rank = torch.mean(impostors.to(pos_score.dtype), -1) * self.n_items
             return torch.mean(loss * torch.log(rank + 1))
         else:
             return torch.mean(loss)
@@ -154,23 +154,19 @@ class NCELoss(torch.nn.Module):
         # Compute log softmax
         log_probs = torch.nn.functional.log_softmax(logits, dim=-1)
 
-        # Get log probability of target class
-        batch_size = targets.shape[0]
-        target_log_probs = log_probs[torch.arange(batch_size), targets]
-
-        # Create mask for ignore_index
+        # Mask ignored targets before indexing so out-of-range ignore_index (e.g. -100) is safe
         mask = targets != self.ignore_index
-
-        # Compute loss
-        loss = -target_log_probs
-
-        # Apply mask
-        if mask.any():
-            loss = loss[mask]
+        safe_targets = torch.where(mask, targets, torch.zeros_like(targets))
+        batch_indices = torch.arange(targets.shape[0], device=logits.device)
+        loss = -log_probs[batch_indices, safe_targets]
+        loss = torch.where(mask, loss, torch.zeros_like(loss))
 
         # Apply reduction
         if self.reduction == 'mean':
-            return loss.mean()
+            valid_count = mask.sum()
+            if valid_count == 0:
+                return loss.sum()
+            return loss.sum() / valid_count
         elif self.reduction == 'sum':
             return loss.sum()
         else:  # 'none'
@@ -221,23 +217,19 @@ class InBatchNCELoss(torch.nn.Module):
         # Compute log softmax
         log_probs = torch.nn.functional.log_softmax(logits, dim=-1)
 
-        # Get log probability of target class
-        batch_size = targets.shape[0]
-        target_log_probs = log_probs[torch.arange(batch_size), targets]
-
-        # Create mask for ignore_index
+        # Mask ignored targets before indexing so out-of-range ignore_index (e.g. -100) is safe
         mask = targets != self.ignore_index
-
-        # Compute loss
-        loss = -target_log_probs
-
-        # Apply mask
-        if mask.any():
-            loss = loss[mask]
+        safe_targets = torch.where(mask, targets, torch.zeros_like(targets))
+        batch_indices = torch.arange(targets.shape[0], device=logits.device)
+        loss = -log_probs[batch_indices, safe_targets]
+        loss = torch.where(mask, loss, torch.zeros_like(loss))
 
         # Apply reduction
         if self.reduction == 'mean':
-            return loss.mean()
+            valid_count = mask.sum()
+            if valid_count == 0:
+                return loss.sum()
+            return loss.sum() / valid_count
         elif self.reduction == 'sum':
             return loss.sum()
         else:  # 'none'
