@@ -1,6 +1,5 @@
 import argparse
 import sys
-from collections import defaultdict
 from itertools import accumulate
 
 import numpy as np
@@ -11,7 +10,6 @@ from data.session_based.preprocess_session_based import INTERNAL_ITEM_ID_FIELD, 
 from torch.utils.data import DataLoader
 
 from torch_rechub.basic.features import SequenceFeature
-from torch_rechub.basic.metric import topk_metrics
 from torch_rechub.models.matching import NARM, STAMP
 from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import TorchDataset
@@ -46,21 +44,31 @@ def collate_fn(batch):
 
 
 def evaluate(model, test_dl, device, top_k=20):
-    res = defaultdict(list)
+    # Each session prefix has one target. Count hits by rank across all batches
+    # so a short final batch gets its actual weight and rounding happens once.
+    hits_by_rank = np.zeros(top_k, dtype=np.int64)
+    total = 0
     model.eval()
     for input_dict, y_true in test_dl:
         input_dict = {k: v.to(device) for k, v in input_dict.items()}
         _, y_pred = torch.topk(model(input_dict).detach(), top_k)
 
-        y_true = dict(zip(range(len(y_true)), y_true.cpu().numpy()[:, None]))
-        y_pred = dict(zip(range(len(y_pred)), y_pred.cpu().numpy()))
+        hits = y_pred.eq(y_true.to(y_pred.device)[:, None])
+        hits_by_rank += hits.sum(dim=0).cpu().numpy()
+        total += len(y_true)
 
-        metrics = topk_metrics(y_true, y_pred, topKs=[top_k])
-        for _, m in metrics.items():
-            k, v = m[0].split(":")
-            res[k.strip()].append(float(v.strip()))
-    res = {k: np.mean(v) for k, v in res.items()}
-    return res
+    if total == 0:
+        return {}
+    ranks = np.arange(1, top_k + 1)
+    hit_rate = hits_by_rank.sum() / total
+    metrics = {
+        "NDCG": (hits_by_rank / np.log2(ranks + 1)).sum() / total,
+        "MRR": (hits_by_rank / ranks).sum() / total,
+        "Recall": hit_rate,
+        "Hit": hit_rate,
+        "Precision": hit_rate / top_k,
+    }
+    return {f"{name}@{top_k}": round(value, 4) for name, value in metrics.items()}
 
 
 def main(config):
