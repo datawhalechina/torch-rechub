@@ -4661,6 +4661,8 @@ generate_seq_feature_match(data, user_col, item_col, time_col, item_attribute_co
 
 Generate sequence feature and negative sample for match.
 
+Offline negatives exclude the current target only. Method 3 samples without replacement within each training row.
+
 **Parameters**
 
 - `data` (`pd.DataFrame`): the raw data.

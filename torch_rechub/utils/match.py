@@ -78,27 +78,56 @@ def negative_sample(items_cnt_order, ratio, method_id=0):
     Returns:
         list: sampled negative item list
     """
-    items_set = [item for item, count in items_cnt_order.items()]
+    probabilities = _negative_probabilities(items_cnt_order, method_id)
+    return np.random.choice(list(items_cnt_order), size=ratio, replace=method_id != 3, p=probabilities)
+
+
+def _negative_probabilities(items_cnt_order, method_id):
     if method_id == 0:
-        neg_items = np.random.choice(items_set, size=ratio, replace=True)
-    elif method_id == 1:
-        # items_cnt_freq = {item: count/len(items_cnt) for item, count in items_cnt_order.items()}
-        # p_sel = {item: np.sqrt(1e-5/items_cnt_freq[item]) for item in items_cnt_order}
-        # The most popular paramter is item_cnt**0.75:
-        p_sel = {item: count**0.75 for item, count in items_cnt_order.items()}
-        p_value = np.array(list(p_sel.values())) / sum(p_sel.values())
-        neg_items = np.random.choice(items_set, size=ratio, replace=True, p=p_value)
+        return None
+    counts = np.asarray(list(items_cnt_order.values()), dtype=np.float64)
+    if method_id == 1:
+        weights = counts**0.75
     elif method_id == 2:
-        p_sel = {item: np.log(count + 1) + 1e-6 for item, count in items_cnt_order.items()}
-        p_value = np.array(list(p_sel.values())) / sum(p_sel.values())
-        neg_items = np.random.choice(items_set, size=ratio, replace=True, p=p_value)
+        weights = np.log(counts + 1) + 1e-6
     elif method_id == 3:
-        p_sel = {item: (np.log(k + 2) - np.log(k + 1)) / np.log(len(items_cnt_order) + 1) for item, k in items_cnt_order.items()}
-        p_value = np.array(list(p_sel.values())) / sum(p_sel.values())
-        neg_items = np.random.choice(items_set, size=ratio, replace=False, p=p_value)
+        weights = np.log(counts + 2) - np.log(counts + 1)
     else:
         raise ValueError("method id should in (0,1,2,3)")
-    return neg_items
+    return weights / weights.sum()
+
+
+def _match_negative_sampler(items_cnt_order, method_id, ratio):
+    """Build one catalog distribution and exclude each training row's positive target."""
+    items = np.asarray(list(items_cnt_order))
+    positions = {item: i for i, item in enumerate(items_cnt_order)}
+    probabilities = _negative_probabilities(items_cnt_order, method_id)
+    edges = np.arange(len(items) + 1) if probabilities is None else np.r_[0., probabilities.cumsum()]
+
+    def sample(targets):
+        if len(items) < 2 or (method_id == 3 and ratio >= len(items)):
+            raise ValueError("Not enough alternative items to sample negatives")
+        # Draw on the remaining probability mass and skip the target's interval.
+        # This preserves relative weights without retrying popular targets.
+        indices = np.array([positions[target] for target in targets])[:, None]
+        left = edges[indices]
+        right = edges[indices + 1]
+        draws = np.random.random((len(targets), ratio)) * (left + (edges[-1] - right))
+        draws = np.where(draws < left, draws, right + (draws - left))
+        sampled = np.searchsorted(edges[1:-1], draws, side="right")
+
+        if method_id == 3 and ratio > 1:
+            # First occurrences are weighted draws without replacement. Only refill
+            # rows with repeats. One extra distinct draw covers the excluded target.
+            repeated = (np.diff(np.sort(sampled, axis=1), axis=1) == 0).any(axis=1)
+            for row in np.flatnonzero(repeated):
+                kept = list(dict.fromkeys(sampled[row]))
+                excluded = set(kept) | {indices[row, 0]}
+                extra = np.random.choice(len(items), size=ratio + 1, replace=False, p=probabilities)
+                sampled[row] = (kept + [i for i in extra if i not in excluded])[:ratio]
+        return items[sampled].ravel()
+
+    return sample
 
 
 def inbatch_negative_sampling(scores, neg_ratio=None, hard_negative=False, generator=None):
@@ -164,6 +193,8 @@ def gather_inbatch_logits(scores, neg_indices):
 def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribute_cols=None, sample_method=0, mode=0, neg_ratio=0, min_item=0, in_batch_neg=False):
     """Generate sequence feature and negative sample for match.
 
+    Offline negatives exclude the current target only. Method 3 samples without replacement within each training row.
+
     Args:
         data (pd.DataFrame): the raw data.
         user_col (str): the col name of user_id
@@ -202,13 +233,16 @@ def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribut
     if neg_ratio:
         items_cnt = Counter(data[item_col].tolist())
         items_cnt_order = OrderedDict(sorted((items_cnt.items()), key=lambda x: x[1], reverse=True))  # item_id:item count
-        neg_list = negative_sample(items_cnt_order, ratio=data.shape[0] * neg_ratio, method_id=sample_method)
-    neg_idx = 0
+        sample_negatives = _match_negative_sampler(items_cnt_order, sample_method, neg_ratio)
+
     for uid, hist in tqdm.tqdm(data.groupby(user_col), desc='generate sequence features'):
         pos_list = hist[item_col].tolist()
         if len(pos_list) < min_item:  # drop this user when his pos items < min_item
             n_cold_user += 1
             continue
+        if neg_ratio and len(pos_list) > 2:
+            neg_list = sample_negatives(pos_list[1:-1])
+            neg_idx = 0
 
         for i in range(1, len(pos_list)):
             hist_item = pos_list[:i]
