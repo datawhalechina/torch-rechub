@@ -119,6 +119,7 @@ def precision_score(y_true, y_pred, topKs=None):
 def topk_metrics(y_true, y_pred, topKs=None):
     """choice topk metrics and compute it
         the metrics contains 'ndcg', 'mrr', 'recall', 'precision' and 'hit'
+        Repeated recommendations keep their rank but only the first occurrence can score.
 
         Args:
                 y_true (dict): {userid, item_ids}, the key is user id and the value is the list that contains the items the user interacted
@@ -156,19 +157,21 @@ def topk_metrics(y_true, y_pred, topKs=None):
         for i in range(len(true_array)):
             if len(true_array[i]) != 0:
                 mrr_tmp = 0
-                mrr_flag = True
-                hit_tmp = 0
+                hit_items = []
                 dcg_tmp = 0
                 idcg_tmp = 0
                 for j in range(topKs[idx]):
-                    if j < len(pred_array[i]) and pred_array[i][j] in true_array[i]:
-                        hit_tmp += 1.
-                        if mrr_flag:
-                            mrr_flag = False
-                            mrr_tmp = 1. / (1 + j)
-                        dcg_tmp += 1. / (np.log2(j + 2))
                     if j < len(true_array[i]):
                         idcg_tmp += 1. / (np.log2(j + 2))
+                    if j >= len(pred_array[i]):
+                        continue
+                    item = pred_array[i][j]
+                    if item in true_array[i] and item not in hit_items:
+                        if not hit_items:
+                            mrr_tmp = 1. / (1 + j)
+                        hit_items.append(item)
+                        dcg_tmp += 1. / (np.log2(j + 2))
+                hit_tmp = len(hit_items)
                 gts += len(true_array[i])
                 hits += hit_tmp
                 mrrs += mrr_tmp
