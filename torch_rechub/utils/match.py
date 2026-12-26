@@ -453,8 +453,7 @@ class Faiss(object):
             n (int): number of nearest neighbors to return
 
         Returns:
-            tuple: (indices, scores) - squared L2 distances (smaller is better)
-            or inner products (larger is better), depending on the index metric.
+            tuple: (indices, scores) - lists of neighbor IDs and squared L2 distances (smaller is better) or inner products (larger is better).
         """
         if hasattr(v, 'cpu'):  # Handle PyTorch tensor
             v = v.cpu().numpy()

@@ -4809,7 +4809,7 @@ Query the nearest neighbors for given vector.
 
 **返回**
 
-- `tuple` (`(indices, distances) - lists of nearest neighbor indices and distances`)
+- `tuple` (`(indices, scores) - lists of neighbor IDs and squared L2 distances (smaller is better) or inner products (larger is better).`)
 
 ##### `Faiss.set_query_arguments` {#faiss-set-query-arguments}
 
