@@ -50,7 +50,7 @@ city_fea = SparseFeature(
 ```
 
 :::tip[Automatic embedding dimensions and the upper bound on `vocab_size`]
-- If you omit `embed_dim` (`embed_dim=None`), the framework calls `get_auto_embedding_dim(vocab_size)` to compute the dimension using the DCN paper's rule of thumb, $$\lfloor 6 \times \text{vocab\_size}^{0.25} \rfloor$$. Different vocabularies may yield different dimensions. When concatenating multiple sparse features within a branch, explicitly give them the same `embed_dim`.
+- If you omit `embed_dim` (`embed_dim=None`), the framework calls `get_auto_embedding_dim(vocab_size)` to compute the dimension using the DCN paper's rule of thumb, $$\lfloor 6 \times \text{vocab\_size}^{0.25} \rfloor$$. Different vocabularies may yield different dimensions. Use `squeeze_dim=True` to concatenate them. Layers that keep the field axis, such as FM, require a common `embed_dim`.
 - If you encode categories with `LabelEncoder` and shift them all by `+ 1` to reserve index `0` for padding or OOV values, the largest category ID is `N`. Set `vocab_size` to **`N + 1`** (`data[col].max() + 1`) to keep all indices within the lookup table.
 :::
 
@@ -75,6 +75,18 @@ hist_fea = SequenceFeature(
 - `"mean"` (default) uses `InputMask` to mask positions equal to `padding_idx` and averages the remaining vectors. An all-padding sequence returns a zero vector. This is common in two-tower models such as `DSSM` and `YouTubeDNN`.
 - `"sum"` masks padding, then sums the vectors at valid positions.
 - `"concat"` keeps the full sequence so that a target-attention module or sequence encoder can read individual positions. **Sequence models such as `DIN`, `DIEN`, `BST`, `MIND`, and `ComiRec` require `"concat"`.**
+
+Use separate lookups on the same layer for unpooled histories and ordinary fields. With `squeeze_dim=True`, sparse and mean/sum-pooled embeddings appear in lookup order, followed by the dense values. With `squeeze_dim=False`, multiple unpooled histories must share the same padded length and embedding width.
+
+```python
+from torch_rechub.basic.layers import EmbeddingLayer
+
+fields = [SparseFeature("city", 100, 4), SparseFeature("item", 5000, 16, padding_idx=0), DenseFeature("age")]
+history = SequenceFeature("history", 5000, 16, pooling="concat", shared_with="item", padding_idx=0)
+layer = EmbeddingLayer(fields + [history])
+context = layer(x_dict, fields, squeeze_dim=True)  # (B, 4 + 16 + 1)
+events = layer(x_dict, [history]).squeeze(1)      # (B, L, 16)
+```
 
 :::warning[Set `padding_idx` on `SequenceFeature`]
 If you pad histories with `0`, **set `padding_idx=0` explicitly**. With the default `padding_idx=None`, `InputMask` masks only values equal to `-1`. Padding values of `0` would be averaged as real items and distort the user's interest representation.
