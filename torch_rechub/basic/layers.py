@@ -47,14 +47,15 @@ class EmbeddingLayer(nn.Module):
             ``{feature_name: feature_value}``; sequence values shape ``(B, L)``,
             sparse/dense values shape ``(B,)``.
         features : list
-            Feature list for lookup.
+            Feature list for lookup. Request sequences with ``pooling="concat"``
+            separately from sparse, pooled and dense features.
         squeeze_dim : bool, default False
-            Whether to flatten embeddings.
+            Flatten each embedding before concatenating. This allows different
+            embedding widths and appends dense values after the embeddings.
     Output
-        - Dense only: ``(B, num_dense)``.
-        - Sparse: ``(B, num_features, embed_dim)`` or flattened.
-        - Sequence: same as sparse or ``(B, num_seq, L, embed_dim)`` when ``pooling="concat"``.
-        - Mixed: flattened sparse plus dense when ``squeeze_dim=True``.
+        - Flattened: ``(B, total_dim)``, including dense-only inputs.
+        - Sparse and mean/sum pooled: ``(B, num_features, embed_dim)`` with a common width.
+        - Unpooled sequences: ``(B, num_seq, L, embed_dim)`` with a common length and width.
     """
 
     def __init__(self, features):
@@ -76,55 +77,38 @@ class EmbeddingLayer(nn.Module):
 
     def forward(self, x, features, squeeze_dim=False):
         sparse_emb, dense_values = [], []
-        sparse_exists, dense_exists = False, False
+        n_sequences = 0
         for fea in features:
-            if isinstance(fea, SparseFeature):
-                if fea.shared_with is None:
-                    sparse_emb.append(self.embed_dict[fea.name](x[fea.name].long()).unsqueeze(1))
-                else:
-                    sparse_emb.append(self.embed_dict[fea.shared_with](x[fea.name].long()).unsqueeze(1))
-            elif isinstance(fea, SequenceFeature):
+            if isinstance(fea, DenseFeature):
+                value = x[fea.name].float()
+                dense_values.append(value if value.dim() > 1 else value.unsqueeze(1))
+                continue
+
+            table = fea.name if fea.shared_with is None else fea.shared_with
+            embedding = self.embed_dict[table](x[fea.name].long())
+            if isinstance(fea, SequenceFeature):
                 if fea.pooling == "sum":
-                    pooling_layer = SumPooling()
+                    embedding = SumPooling()(embedding, self.input_mask(x, fea))
                 elif fea.pooling == "mean":
-                    pooling_layer = AveragePooling()
+                    embedding = AveragePooling()(embedding, self.input_mask(x, fea))
                 elif fea.pooling == "concat":
-                    pooling_layer = ConcatPooling()
+                    n_sequences += 1
                 else:
-                    raise ValueError("Sequence pooling method supports only pooling in %s, got %s." % (["sum", "mean"], fea.pooling))
-                fea_mask = self.input_mask(x, fea)
-                if fea.shared_with is None:
-                    sparse_emb.append(pooling_layer(self.embed_dict[fea.name](x[fea.name].long()), fea_mask).unsqueeze(1))
-                else:
-                    sparse_emb.append(pooling_layer(self.embed_dict[fea.shared_with](x[fea.name].long()), fea_mask).unsqueeze(1))  # shared specific sparse feature embedding
-            else:
-                dense_values.append(x[fea.name].float() if x[fea.name].float().dim() > 1 else x[fea.name].float().unsqueeze(1))  # .unsqueeze(1).unsqueeze(1)
+                    raise ValueError(f"Expected sequence pooling 'sum', 'mean' or 'concat', got {fea.pooling!r}.")
+            sparse_emb.append(embedding)
 
-        if len(dense_values) > 0:
-            dense_exists = True
-            dense_values = torch.cat(dense_values, dim=1)
-        if len(sparse_emb) > 0:
-            sparse_exists = True
-            # TODO: support concat dynamic embed_dim in dim 2
-            # [batch_size, num_features, embed_dim]
-            sparse_emb = torch.cat(sparse_emb, dim=1)
+        if n_sequences and (n_sequences != len(sparse_emb) or dense_values):
+            raise ValueError("Look up pooling='concat' sequences separately from sparse, pooled and dense features.")
+        if squeeze_dim:
+            if not sparse_emb and not dense_values:
+                raise ValueError("The input features cannot be empty.")
+            return torch.cat([emb.flatten(start_dim=1) for emb in sparse_emb] + dense_values, dim=1)
 
-        if squeeze_dim:  # Note: if the emb_dim of sparse features is different, we must squeeze_dim
-            if dense_exists and not sparse_exists:  # only input dense features
-                return dense_values
-            elif not dense_exists and sparse_exists:
-                # squeeze dim to : [batch_size, num_features*embed_dim]
-                return sparse_emb.flatten(start_dim=1)
-            elif dense_exists and sparse_exists:
-                # concat dense value with sparse embedding
-                return torch.cat((sparse_emb.flatten(start_dim=1), dense_values), dim=1)
-            else:
-                raise ValueError("The input features can note be empty")
-        else:
-            if sparse_exists:
-                return sparse_emb  # [batch_size, num_features, embed_dim]
-            else:
-                raise ValueError("If keep the original shape:[batch_size, num_features, embed_dim], expected %s in feature list, got %s" % ("SparseFeatures", features))
+        if not sparse_emb:
+            raise ValueError("Expected sparse or sequence features. Use squeeze_dim=True for dense inputs.")
+        if any(emb.shape[1:] != sparse_emb[0].shape[1:] for emb in sparse_emb[1:]):
+            raise ValueError("Stacking features requires the same embed_dim and sequence length. Use squeeze_dim=True to concatenate different widths.")
+        return torch.stack(sparse_emb, dim=1)
 
 
 class InputMask(nn.Module):
