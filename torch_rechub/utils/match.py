@@ -419,11 +419,9 @@ class Faiss(object):
                 self.index = faiss.IndexFlatIP(dim)
             elif self.index_type == 'ivf':
                 quantizer = faiss.IndexFlatIP(dim)
-                self.index = faiss.IndexIVFFlat(quantizer, dim, nlist)
+                self.index = faiss.IndexIVFFlat(quantizer, dim, nlist, faiss.METRIC_INNER_PRODUCT)
             elif self.index_type == 'hnsw':
-                self.index = faiss.IndexHNSWFlat(dim, m)
-                # HNSW defaults to L2, need to change to inner product
-                self.index.metric_type = faiss.METRIC_INNER_PRODUCT
+                self.index = faiss.IndexHNSWFlat(dim, m, faiss.METRIC_INNER_PRODUCT)
             else:
                 raise ValueError(f"Unsupported index type: {index_type}")
         else:
@@ -455,7 +453,8 @@ class Faiss(object):
             n (int): number of nearest neighbors to return
 
         Returns:
-            tuple: (indices, distances) - lists of nearest neighbor indices and distances
+            tuple: (indices, scores) - squared L2 distances (smaller is better)
+            or inner products (larger is better), depending on the index metric.
         """
         if hasattr(v, 'cpu'):  # Handle PyTorch tensor
             v = v.cpu().numpy()
