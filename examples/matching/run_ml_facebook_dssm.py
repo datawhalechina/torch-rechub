@@ -55,13 +55,21 @@ def get_movielens_data(data_path, load_cache=False, in_batch_neg=False):
         np.save(cache_path, np.array((x_train, y_train, x_test), dtype=object))
     user_cols = ['user_id', 'gender', 'age', 'occupation', 'zip']
     item_cols = ['movie_id', "cate_id"]
-    # neg_cols = ["neg_items", "neg_cate"]
 
     user_features = [SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16) for name in user_cols]
 
     user_features += [SequenceFeature("hist_movie_id", vocab_size=feature_max_idx["movie_id"], embed_dim=16, pooling="mean", shared_with="movie_id")]
     item_features = [SparseFeature(name, vocab_size=feature_max_idx[name], embed_dim=16) for name in item_cols]
-    neg_item_features = [SparseFeature("neg_items", vocab_size=feature_max_idx["movie_id"], embed_dim=16), SparseFeature("neg_cate", vocab_size=feature_max_idx["cate_id"], embed_dim=16)]
+    neg_item_features = [
+        SparseFeature("neg_items",
+                      vocab_size=feature_max_idx["movie_id"],
+                      embed_dim=16,
+                      shared_with="movie_id"),
+        SparseFeature("neg_cate",
+                      vocab_size=feature_max_idx["cate_id"],
+                      embed_dim=16,
+                      shared_with="cate_id"),
+    ]
 
     all_item = df_to_dict(item_profile)
     test_user = x_test
