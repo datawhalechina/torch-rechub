@@ -193,13 +193,16 @@ def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribut
         assert neg_ratio > 0, 'neg_ratio must be greater than 0 when list-wise learning'
     elif mode == 1:  # pair wise learning
         neg_ratio = 1
+    elif mode != 0:
+        raise ValueError("mode should in (0,1,2)")
+    last_col = "label" if mode == 0 else "neg_items"
     print("preprocess data")
     data.sort_values(time_col, inplace=True)  # sort by time from old to new
     train_set, test_set = [], []
     n_cold_user = 0
 
     neg_list = []
-    if neg_ratio:
+    if neg_ratio and not data.empty:
         items_cnt = Counter(data[item_col].tolist())
         items_cnt_order = OrderedDict(sorted((items_cnt.items()), key=lambda x: x[1], reverse=True))  # item_id:item count
         neg_list = negative_sample(items_cnt_order, ratio=data.shape[0] * neg_ratio, method_id=sample_method)
@@ -218,26 +221,21 @@ def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribut
                     sample.append(hist[attr_col].tolist()[:i])
             if i != len(pos_list) - 1:
                 if mode == 0:  # point-wise, the last col is label_col, include label 0 and 1
-                    last_col = "label"
                     train_set.append(sample + [1])
                     for _ in range(neg_ratio):
                         sample[1] = neg_list[neg_idx]
                         neg_idx += 1
                         train_set.append(sample + [0])
                 elif mode == 1:  # pair-wise, the last col is neg_col, include one negative item
-                    last_col = "neg_items"
                     for _ in range(neg_ratio):
                         sample_copy = copy.deepcopy(sample)
                         sample_copy.append(neg_list[neg_idx])
                         neg_idx += 1
                         train_set.append(sample_copy)
                 elif mode == 2:  # list-wise, the last col is neg_col, include neg_ratio negative items
-                    last_col = "neg_items"
                     sample.append(neg_list[neg_idx:neg_idx + neg_ratio])
                     neg_idx += neg_ratio
                     train_set.append(sample)
-                else:
-                    raise ValueError("mode should in (0,1,2)")
             else:
                 # Note: if mode=1 or 2, the label col is useless.
                 test_set.append(sample + [1])
