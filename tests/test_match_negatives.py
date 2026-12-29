@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -51,3 +53,35 @@ def test_match_negatives_require_an_alternative_only_for_offline_sampling():
         generate_seq_feature_match(data, "user", "item", "time", mode=1)
     train, _ = generate_seq_feature_match(data, "user", "item", "time", mode=1, in_batch_neg=True)
     assert train["label"].tolist() == [1]
+
+
+@pytest.mark.parametrize("items", [[1, np.nan, 2], [1, 2, None], [pd.NA, 1, 2]])
+def test_match_negatives_reject_missing_item_ids_before_sorting(items):
+    data = pd.DataFrame({"user": 1, "item": items, "time": [2, 1, 0]})
+    original = data.copy()
+    with pytest.raises(ValueError, match="missing.*item"):
+        generate_seq_feature_match(data, "user", "item", "time", mode=1)
+    pd.testing.assert_frame_equal(data, original)
+
+
+@pytest.mark.parametrize("mode", [0, 1, 2])
+def test_match_negatives_do_not_coerce_distinct_item_ids_to_the_same_string(mode):
+    # NumPy would coerce the only alternative (integer 1) to the positive target (string "1").
+    data = pd.DataFrame({"user": 1, "item": [1, "1", 1], "time": range(3)})
+    with pytest.raises(ValueError, match="mixed.*item"):
+        generate_seq_feature_match(data, "user", "item", "time", mode=mode, neg_ratio=1)
+
+
+def test_match_item_id_validation_is_limited_to_offline_negatives():
+    data = pd.DataFrame({"user": 1, "item": [1, "1", 1], "time": range(3)})
+    train, _ = generate_seq_feature_match(data, "user", "item", "time", mode=1, in_batch_neg=True)
+    assert train["item"].tolist() == ["1"]
+    assert train["label"].tolist() == [1]
+
+
+def test_match_negatives_preserve_scalar_object_ids():
+    a, b = UUID(int=1), UUID(int=2)
+    data = pd.DataFrame({"user": 1, "item": [a, b, a], "time": range(3)})
+    train, _ = generate_seq_feature_match(data, "user", "item", "time", mode=1)
+    assert train["item"].tolist() == [b]
+    assert train["neg_items"].tolist() == [a]

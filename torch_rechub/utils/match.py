@@ -101,6 +101,9 @@ def _match_negative_sampler(items_cnt_order, method_id, ratio):
     """Build one catalog distribution and exclude each training row's positive target."""
     items = np.asarray(list(items_cnt_order))
     positions = {item: i for i, item in enumerate(items_cnt_order)}
+    # NumPy can turn integer 1 and string "1" into the same item. Each ID must still map to its own slot.
+    if items.ndim != 1 or any(positions.get(item) != i for i, item in enumerate(items)):
+        raise ValueError("Offline negative sampling cannot preserve these mixed or non-scalar item IDs")
     probabilities = _negative_probabilities(items_cnt_order, method_id)
     edges = np.arange(len(items) + 1) if probabilities is None else np.r_[0., probabilities.cumsum()]
 
@@ -194,6 +197,7 @@ def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribut
     """Generate sequence feature and negative sample for match.
 
     Offline negatives exclude the current target only. Method 3 samples without replacement within each training row.
+    Offline sampling requires non-missing scalar item IDs that remain distinct when converted to a NumPy array.
 
     Args:
         data (pd.DataFrame): the raw data.
@@ -225,6 +229,8 @@ def generate_seq_feature_match(data, user_col, item_col, time_col, item_attribut
     elif mode == 1:  # pair wise learning
         neg_ratio = 1
     print("preprocess data")
+    if neg_ratio and data[item_col].isna().any():
+        raise ValueError(f"Offline negative sampling does not support missing item IDs in '{item_col}'")
     data.sort_values(time_col, inplace=True)  # sort by time from old to new
     train_set, test_set = [], []
     n_cold_user = 0
