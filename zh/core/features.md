@@ -50,7 +50,7 @@ city_fea = SparseFeature(
 ```
 
 :::tip[自动推导 Embedding 维度与 `vocab_size` 上界]
-- 当省略 `embed_dim`（即 `embed_dim=None`）时，框架调用 `get_auto_embedding_dim(vocab_size)` 按 DCN 论文经验公式 $$\lfloor 6 \times \text{vocab\_size}^{0.25} \rfloor$$ 自动计算维度。不同词表推导出的维度可能不同，多列稀疏特征在同一分支拼接时，请显式指定相同的 `embed_dim`。
+- 当省略 `embed_dim`（即 `embed_dim=None`）时，框架调用 `get_auto_embedding_dim(vocab_size)` 按 DCN 论文经验公式 $$\lfloor 6 \times \text{vocab\_size}^{0.25} \rfloor$$ 自动计算维度。不同词表推导出的维度可能不同，使用 `squeeze_dim=True` 可以展平拼接。FM 等保留字段维度的算子仍要求各字段的 `embed_dim` 相同。
 - 若预处理阶段使用 `LabelEncoder` 编码并整体 `+ 1` 将索引 `0` 留给 Padding / OOV，则最大类别编号为 `N`，此时 `vocab_size` **必须设为 `N + 1`**（即 `data[col].max() + 1`），否则查表会触发索引越界。
 :::
 
@@ -75,6 +75,18 @@ hist_fea = SequenceFeature(
 - `"mean"`（默认）：利用 `InputMask` 屏蔽等于 `padding_idx` 的填充位后，对有效位置求均值（全填充空序列安全返回零向量），常用于 `DSSM`、`YouTubeDNN` 等双塔模型。
 - `"sum"`：屏蔽填充位后对有效位置向量求和。
 - `"concat"`：不沿时间步压缩，保留完整的序列张量供下游目标注意力或序列编码器逐位置读取，**`DIN`、`DIEN`、`BST`、`MIND`、`ComiRec` 等序列模型必须设为 `"concat"`**。
+
+保留时间维的序列与普通字段需要分两次调用同一个 `EmbeddingLayer`。`squeeze_dim=True` 时，稀疏特征与经过 mean/sum 池化的特征按传入顺序拼接，稠密特征追加在末尾。`squeeze_dim=False` 时，一起查表的多个未池化序列需要具有相同的填充长度和向量维度。
+
+```python
+from torch_rechub.basic.layers import EmbeddingLayer
+
+fields = [SparseFeature("city", 100, 4), SparseFeature("item", 5000, 16, padding_idx=0), DenseFeature("age")]
+history = SequenceFeature("history", 5000, 16, pooling="concat", shared_with="item", padding_idx=0)
+layer = EmbeddingLayer(fields + [history])
+context = layer(x_dict, fields, squeeze_dim=True)  # (B, 4 + 16 + 1)
+events = layer(x_dict, [history]).squeeze(1)      # (B, L, 16)
+```
 
 :::warning[切勿遗漏 `SequenceFeature` 的 `padding_idx`]
 当历史序列使用 `0` 进行定长填充时，**必须显式传入 `padding_idx=0`**。若保持默认 `padding_idx=None`，底层 `InputMask` 默认仅屏蔽值为 `-1` 的位置，填充的 `0` 会被当作真实有效物品参与均值池化，污染用户兴趣表示。
