@@ -1,8 +1,9 @@
-__all__ = ['DSSM', 'FaceBookDSSM', 'YoutubeDNN', 'YoutubeSBC', 'MIND', 'GRU4Rec', 'NARM', 'SASRec', 'SINE', 'STAMP', 'ComirecDR', 'ComirecSA']
+__all__ = ['DSSM', 'FM', 'FaceBookDSSM', 'YoutubeDNN', 'YoutubeSBC', 'MIND', 'GRU4Rec', 'NARM', 'SASRec', 'SINE', 'STAMP', 'ComirecDR', 'ComirecSA']
 
 from .comirec import ComirecDR, ComirecSA
 from .dssm import DSSM
 from .dssm_facebook import FaceBookDSSM
+from .fm import FM
 from .gru4rec import GRU4Rec
 from .mind import MIND
 from .narm import NARM

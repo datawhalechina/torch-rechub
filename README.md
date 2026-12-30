@@ -91,8 +91,8 @@ The script prints training loss, validation AUC, and test AUC, and saves the wei
 
 ## 💡 Model library
 
-* **Retrieval** — DSSM, FaceBookDSSM, YouTubeDNN, YouTubeSBC, MIND, SINE, ComiRec (DR and SA), GRU4Rec, SASRec, NARM, and STAMP.
-* **Ranking** — Wide & Deep, DeepFM, DCN, DCNv2, EDCN, AFM, AutoInt, FiBiNET, DeepFFM, FAT-DeepFFM, DIN, DIEN, and BST.
+* **Retrieval** — DSSM, FM, FaceBookDSSM, YouTubeDNN, YouTubeSBC, MIND, SINE, ComiRec (DR and SA), GRU4Rec, SASRec, NARM, and STAMP.
+* **Ranking** — Wide & Deep, FNN, PNN, DeepFM, NFM, xDeepFM, DCN, DCNv2, EDCN, AFM, AutoInt, FiBiNET, DeepFFM, FAT-DeepFFM, NCF, MLR, DIN, DIEN, and BST.
 * **Multi-task learning** — SharedBottom, ESMM, MMoE, PLE, and AITM.
 * **Sequential and generative recommendation** — HSTU, HLLM, TIGER, and RQ-VAE for building semantic IDs.
 

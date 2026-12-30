@@ -5,6 +5,8 @@ import pytest
 import torch
 
 from torch_rechub.basic.features import DenseFeature, SequenceFeature, SparseFeature
+from torch_rechub.basic.initializers import Pretrained
+from torch_rechub.basic.layers import FeatureLinear
 from torch_rechub.models import ranking
 from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator
@@ -26,6 +28,14 @@ def test_ranking_e2e(model_name, tmp_path):
         params.update(wide_features=dense, deep_features=sparse)
     elif model_name == "DeepFM":
         params.update(deep_features=dense, fm_features=sparse)
+    elif model_name in ("NFM", "xDeepFM", "PNN"):
+        params.update(sparse_features=sparse, dense_features=dense)
+    elif model_name == "FNN":
+        params.update(features=features)
+    elif model_name == "MLR":
+        params = dict(features=features)
+    elif model_name == "NCF":
+        params.update(user_features=[sparse[0]], item_features=[sparse[1]])
     elif model_name in ("DCN", "DCNv2", "EDCN"):
         params.update(features=features, n_cross_layers=2)
     elif model_name == "AFM":
@@ -61,6 +71,9 @@ def test_ranking_e2e(model_name, tmp_path):
 
     train, val, test = DataGenerator(subset(0, 32), labels[:32]).generate_dataloader(x_val=subset(32, 48), y_val=labels[32:48], x_test=subset(48, 64), y_test=labels[48:], batch_size=8)
     model = getattr(ranking, model_name)(**params)
+    if model_name == "NCF":
+        for feature in sparse:
+            assert model.gmf_embedding.embed_dict[feature.name].weight is not model.mlp_embedding.embed_dict[feature.name].weight
     initial = {name: value.clone() for name, value in model.named_parameters()}
     trainer = CTRTrainer(model, n_epoch=1, device="cpu", model_path=str(tmp_path), loss_mode=model_name != "DIEN")
     trainer.fit(train, val)
@@ -126,3 +139,91 @@ def test_din_context_features(context, tmp_path):
         model.load_state_dict(torch.load(tmp_path / "model.pth", weights_only=True))
         torch.testing.assert_close(model(x), expected)
         assert model({name: values[:1] for name, values in x.items()}).shape == (1,)
+
+
+def test_new_ranking_models_edge_cases():
+    """Regression coverage for FeatureLinear, NCF, xDeepFM, NFM, PNN, FNN, and MLR."""
+    torch.manual_seed(2026)
+
+    # 1. FeatureLinear & MLR validation
+    with pytest.raises(ValueError, match="at least one feature"):
+        FeatureLinear([])
+    with pytest.raises(ValueError, match="mean- or sum-pooled"):
+        ranking.MLR([SequenceFeature("seq", 10, 4, pooling="concat")])
+    with pytest.raises(ValueError, match="at least 1"):
+        ranking.MLR([DenseFeature("d1")], region_num=0)
+
+    mlr_single = ranking.MLR([SparseFeature("s1", 8, 4), DenseFeature("d1")], region_num=1)
+    out_mlr = mlr_single({"s1": torch.tensor([1, 2]), "d1": torch.tensor([0.5, -0.5])})
+    assert out_mlr.shape == (2,) and ((out_mlr > 0) & (out_mlr < 1)).all()
+
+    mlr_sat = ranking.MLR([DenseFeature("d1")], region_num=4)
+    with torch.no_grad():
+        mlr_sat.expert.bias.fill_(100.0)
+        mlr_sat.region.dense_linear.weight.normal_()
+    sat_pred = mlr_sat({"d1": torch.randn(256)})
+    assert torch.isfinite(torch.nn.BCELoss()(sat_pred, torch.ones(256)))
+
+    # 2. NCF cache isolation and heterogeneous combined widths
+    u_feat = SparseFeature("u", 12, 8)
+    i_feat = SparseFeature("i", 12, 8)
+    ncf1 = ranking.NCF([u_feat], [i_feat], mlp_params={"dims": [8]})
+    ncf2 = ranking.NCF([u_feat], [i_feat], mlp_params={"dims": [8]})
+    assert not hasattr(u_feat, "embed")
+    assert ncf1.mlp_embedding.embed_dict["u"].weight is not ncf2.mlp_embedding.embed_dict["u"].weight
+    assert ncf1.gmf_embedding.embed_dict["u"].weight is not ncf2.mlp_embedding.embed_dict["u"].weight
+
+    ncf_hetero = ranking.NCF(
+        user_features=[SparseFeature("u1",
+                                     10,
+                                     6),
+                       SparseFeature("u2",
+                                     5,
+                                     2)],
+        item_features=[SparseFeature("i1",
+                                     10,
+                                     8)],
+        mlp_params={"dims": [8]},
+    )
+    assert ncf_hetero({"u1": torch.tensor([1, 2]), "u2": torch.tensor([1, 2]), "i1": torch.tensor([3, 4])}).shape == (2,)
+
+    # 3. xDeepFM odd cin_size, split_half=False, and validation
+    s_pair = [SparseFeature("s1", 10, 4), SparseFeature("s2", 10, 4)]
+    x_pair = {"s1": torch.tensor([1, 2]), "s2": torch.tensor([3, 4])}
+    with pytest.raises(ValueError, match="cin_size"):
+        ranking.xDeepFM(s_pair, [], mlp_params={"dims": [8]}, cin_size=())
+    with pytest.raises(ValueError, match=">= 2"):
+        ranking.xDeepFM(s_pair, [], mlp_params={"dims": [8]}, cin_size=(1, 8), split_half=True)
+    xdfm_odd = ranking.xDeepFM(s_pair, [], mlp_params={"dims": [8]}, cin_size=(15, 9))
+    assert xdfm_odd(x_pair).shape == (2,)
+    xdfm_unsplit = ranking.xDeepFM(s_pair, [], mlp_params={"dims": [8]}, cin_size=(1, 5), split_half=False)
+    assert xdfm_unsplit(x_pair).shape == (2,)
+
+    # 4. NFM, PNN, and FNN validation
+    with pytest.raises(ValueError, match="sparse_features"):
+        ranking.NFM([SparseFeature("s1", 10, 4), DenseFeature("d1")], [], mlp_params={"dims": [8]})
+    with pytest.raises(ValueError, match="at least two"):
+        ranking.NFM([SparseFeature("s1", 10, 4)], [], mlp_params={"dims": [8]})
+    with pytest.raises(ValueError, match="at least two"):
+        ranking.PNN([SparseFeature("s1", 10, 4)], [], mlp_params={"dims": [8]})
+
+    with pytest.raises(ValueError, match="dense_features"):
+        ranking.NFM(s_pair, [SparseFeature("s3", 10, 4)], mlp_params={"dims": [8]})
+    nfm_bn = ranking.NFM(s_pair, [], mlp_params={"dims": [8]})
+    assert isinstance(nfm_bn.bi_bn, torch.nn.BatchNorm1d)
+
+    init_w = torch.full((10, 4), 0.25, requires_grad=True)
+    fnn_hetero = ranking.FNN(
+        [SparseFeature("s1",
+                       10,
+                       4,
+                       initializer=Pretrained(init_w,
+                                              freeze=False)),
+         SparseFeature("s2",
+                       10,
+                       8),
+         DenseFeature("d1")],
+        mlp_params={"dims": [8]},
+    )
+    assert any(isinstance(m, torch.nn.Tanh) for m in fnn_hetero.mlp.modules())
+    assert fnn_hetero({"s1": torch.tensor([1, 2]), "s2": torch.tensor([3, 4]), "d1": torch.tensor([0.1, 0.2])}).shape == (2,)

@@ -173,6 +173,38 @@ class LR(nn.Module):
             return self.fc(x)
 
 
+class FeatureLinear(nn.Module):
+    """First-order linear layer with independent weights for categorical IDs and dense values."""
+
+    def __init__(self, features, output_dim=1):
+        super().__init__()
+        if not features:
+            raise ValueError("FeatureLinear requires at least one feature.")
+        self.dense_features = [fea for fea in features if isinstance(fea, DenseFeature)]
+        self.sparse_features = []
+        # Build separate ID tables so a linear coefficient is independent of the deep embedding.
+        for fea in features:
+            if isinstance(fea, SequenceFeature):
+                if fea.pooling == "concat":
+                    raise ValueError("FeatureLinear only supports mean- or sum-pooled SequenceFeature.")
+                self.sparse_features.append(SequenceFeature(fea.name, fea.vocab_size, embed_dim=output_dim, pooling=fea.pooling, shared_with=fea.shared_with, padding_idx=fea.padding_idx))
+            elif isinstance(fea, SparseFeature):
+                self.sparse_features.append(SparseFeature(fea.name, fea.vocab_size, embed_dim=output_dim, shared_with=fea.shared_with, padding_idx=fea.padding_idx))
+        self.embedding = EmbeddingLayer(self.sparse_features)
+        if self.dense_features:
+            self.dense_linear = nn.Linear(sum([fea.embed_dim for fea in self.dense_features]), output_dim, bias=False)
+        self.bias = nn.Parameter(torch.zeros(output_dim))
+
+    def forward(self, x):
+        logit = self.bias
+        if self.sparse_features:
+            logit = logit + self.embedding(x, self.sparse_features).sum(dim=1)
+        if self.dense_features:
+            dense_x = self.embedding(x, self.dense_features, squeeze_dim=True)
+            logit = logit + self.dense_linear(dense_x)
+        return logit
+
+
 class ConcatPooling(nn.Module):
     """Keep original sequence embedding shape.
 
@@ -313,8 +345,8 @@ class CIN(nn.Module):
     Parameters
     ----------
     input_dim : int
-        Input dimension.
-    cin_size : list[int]
+        Number of input feature fields.
+    cin_size : Sequence[int]
         Output channels per Conv1d layer.
     split_half : bool, default True
         Split channels except last layer.
@@ -327,17 +359,28 @@ class CIN(nn.Module):
 
     def __init__(self, input_dim, cin_size, split_half=True):
         super().__init__()
+        if not cin_size:
+            raise ValueError("cin_size must contain at least one layer width.")
         self.num_layers = len(cin_size)
         self.split_half = split_half
         self.conv_layers = torch.nn.ModuleList()
+        self.split_sizes = []
         prev_dim, fc_input_dim = input_dim, 0
         for i in range(self.num_layers):
             cross_layer_size = cin_size[i]
             self.conv_layers.append(torch.nn.Conv1d(input_dim * prev_dim, cross_layer_size, 1, stride=1, dilation=1, bias=True))
             if self.split_half and i != self.num_layers - 1:
-                cross_layer_size //= 2
-            prev_dim = cross_layer_size
-            fc_input_dim += prev_dim
+                if cross_layer_size < 2:
+                    raise ValueError("Non-final cin_size widths must be >= 2 when split_half=True.")
+                direct_dim = cross_layer_size // 2
+                next_dim = cross_layer_size - direct_dim
+                self.split_sizes.append([direct_dim, next_dim])
+                prev_dim = next_dim
+                fc_input_dim += direct_dim
+            else:
+                self.split_sizes.append(None)
+                prev_dim = cross_layer_size
+                fc_input_dim += prev_dim
         self.fc = torch.nn.Linear(fc_input_dim, 1)
 
     def forward(self, x):
@@ -348,8 +391,8 @@ class CIN(nn.Module):
             batch_size, f0_dim, fin_dim, embed_dim = x.shape
             x = x.view(batch_size, f0_dim * fin_dim, embed_dim)
             x = F.relu(self.conv_layers[i](x))
-            if self.split_half and i != self.num_layers - 1:
-                x, h = torch.split(x, x.shape[1] // 2, dim=1)
+            if self.split_sizes[i] is not None:
+                x, h = torch.split(x, self.split_sizes[i], dim=1)
             else:
                 h = x
             xs.append(x)

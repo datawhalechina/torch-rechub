@@ -8,7 +8,7 @@ from movielens_utils import match_evaluation
 from sklearn.preprocessing import LabelEncoder, MinMaxScaler
 
 from torch_rechub.basic.features import DenseFeature, SequenceFeature, SparseFeature
-from torch_rechub.models.matching import DSSM
+from torch_rechub.models.matching import DSSM, FM
 from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
 from torch_rechub.utils.match import gen_model_input, generate_seq_feature_match
@@ -63,7 +63,14 @@ def get_movielens_data(data_path, load_cache=False, in_batch_neg=False):
     return user_features, item_features, x_train, y_train, all_item, test_user
 
 
-def main(dataset_path, model_name, epoch, learning_rate, batch_size, weight_decay, device, save_dir, seed, in_batch_neg=False, temperature=0.02):
+def main(dataset_path, model_name, epoch, learning_rate, batch_size, weight_decay, device, save_dir, seed, in_batch_neg=False, temperature=None):
+    if temperature is None:
+        if in_batch_neg:
+            temperature = 0.02
+        elif model_name == "fm":
+            temperature = 0.05
+        else:
+            temperature = 1.0
     if in_batch_neg and batch_size < 2:
         raise ValueError("In-batch training requires batch_size >= 2.")
     if not os.path.exists(save_dir):
@@ -72,18 +79,21 @@ def main(dataset_path, model_name, epoch, learning_rate, batch_size, weight_deca
     user_features, item_features, x_train, y_train, all_item, test_user = get_movielens_data(dataset_path, in_batch_neg=in_batch_neg)
     dg = MatchDataGenerator(x=x_train, y=y_train)
 
-    model = DSSM(
-        user_features,
-        item_features,
-        temperature=temperature,
-        user_params={
-            "dims": [256, 128, 64],
-            "activation": 'prelu',  # important!!
-        },
-        item_params={
-            "dims": [256, 128, 64],
-            "activation": 'prelu',  # important!!
-        })
+    if model_name == "fm":
+        model = FM(user_features, item_features, temperature=temperature)
+    else:
+        model = DSSM(
+            user_features,
+            item_features,
+            temperature=temperature,
+            user_params={
+                "dims": [256, 128, 64],
+                "activation": 'prelu',  # important!!
+            },
+            item_params={
+                "dims": [256, 128, 64],
+                "activation": 'prelu',  # important!!
+            })
 
     trainer = MatchTrainer(model, mode=0, in_batch_neg=in_batch_neg, optimizer_params={"lr": learning_rate, "weight_decay": weight_decay}, n_epoch=epoch, device=device, model_path=save_dir)
 
@@ -102,7 +112,7 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--dataset_path', default="./data/ml-1m/ml-1m_sample.csv")
-    parser.add_argument('--model_name', default='dssm')
+    parser.add_argument('--model_name', default='dssm', choices=['dssm', 'fm'])
     parser.add_argument('--epoch', type=int, default=10)  # 5
     parser.add_argument('--learning_rate', type=float, default=1e-4)
     parser.add_argument('--batch_size', type=int, default=4096)  # 4096
@@ -111,10 +121,11 @@ if __name__ == '__main__':
     parser.add_argument('--save_dir', default='./data/ml-1m/saved/')
     parser.add_argument('--seed', type=int, default=2022)
     parser.add_argument('--in_batch_neg', action='store_true', help='Train on positive pairs using full-batch cross entropy')
-    parser.add_argument('--temperature', type=float, default=0.02, help='Temperature for in-batch logits; unused by point-wise BCE')
+    parser.add_argument('--temperature', type=float, help='Defaults to 0.02 for in-batch logits, 0.05 for point-wise FM, and 1.0 for DSSM')
 
     args = parser.parse_args()
     main(args.dataset_path, args.model_name, args.epoch, args.learning_rate, args.batch_size, args.weight_decay, args.device, args.save_dir, args.seed, args.in_batch_neg, args.temperature)
 """
 python run_ml_dssm.py
+python run_ml_dssm.py --model_name fm --in_batch_neg
 """
