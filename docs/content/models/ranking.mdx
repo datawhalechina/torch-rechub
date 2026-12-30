@@ -133,7 +133,7 @@ model = DeepFM(
 
 | Parameter | Type | Description | Default |
 | :--- | :--- | :--- | :--- |
-| `deep_features` | `list[Feature]` | Inputs to the Deep branch, flattened with `squeeze_dim=True`. Dense, pooled sequence, and sparse fields with different `embed_dim` values can be combined. | Required |
+| `deep_features` | `list[Feature]` | Inputs to the Deep branch. Dense and sparse inputs can be combined. Sparse fields in the same branch must have the same `embed_dim`. | Required |
 | `fm_features` | `list[Feature]` | Features for the FM branch's first-order linear terms and second-order inner products. All must have the same `embed_dim`. | Required |
 | `mlp_params` | `dict` | MLP configuration | Required |
 
@@ -271,7 +271,7 @@ model = DCN(
 
 | Parameter | Type | Description | Default |
 | :--- | :--- | :--- | :--- |
-| `features` | `list[Feature]` | Inputs shared by the Cross and Deep branches. Dense, pooled sequence, and sparse features with different `embed_dim` values can be combined. | Required |
+| `features` | `list[Feature]` | Inputs shared by the Cross and Deep branches. Dense features can be combined with sparse features of equal `embed_dim`. | Required |
 | `n_cross_layers` | `int` | Number of stacked Cross Network layers | Required |
 | `mlp_params` | `dict` | Parallel MLP configuration | Required |
 

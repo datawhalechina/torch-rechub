@@ -345,8 +345,8 @@ class CIN(nn.Module):
     Parameters
     ----------
     input_dim : int
-        Number of input feature fields.
-    cin_size : Sequence[int]
+        Input dimension.
+    cin_size : list[int]
         Output channels per Conv1d layer.
     split_half : bool, default True
         Split channels except last layer.
@@ -359,28 +359,19 @@ class CIN(nn.Module):
 
     def __init__(self, input_dim, cin_size, split_half=True):
         super().__init__()
-        if not cin_size:
-            raise ValueError("cin_size must contain at least one layer width.")
         self.num_layers = len(cin_size)
         self.split_half = split_half
         self.conv_layers = torch.nn.ModuleList()
-        self.split_sizes = []
         prev_dim, fc_input_dim = input_dim, 0
         for i in range(self.num_layers):
             cross_layer_size = cin_size[i]
             self.conv_layers.append(torch.nn.Conv1d(input_dim * prev_dim, cross_layer_size, 1, stride=1, dilation=1, bias=True))
             if self.split_half and i != self.num_layers - 1:
-                if cross_layer_size < 2:
-                    raise ValueError("Non-final cin_size widths must be >= 2 when split_half=True.")
-                direct_dim = cross_layer_size // 2
-                next_dim = cross_layer_size - direct_dim
-                self.split_sizes.append([direct_dim, next_dim])
-                prev_dim = next_dim
-                fc_input_dim += direct_dim
+                fc_input_dim += cross_layer_size // 2
+                prev_dim = cross_layer_size - cross_layer_size // 2
             else:
-                self.split_sizes.append(None)
+                fc_input_dim += cross_layer_size
                 prev_dim = cross_layer_size
-                fc_input_dim += prev_dim
         self.fc = torch.nn.Linear(fc_input_dim, 1)
 
     def forward(self, x):
@@ -391,8 +382,8 @@ class CIN(nn.Module):
             batch_size, f0_dim, fin_dim, embed_dim = x.shape
             x = x.view(batch_size, f0_dim * fin_dim, embed_dim)
             x = F.relu(self.conv_layers[i](x))
-            if self.split_sizes[i] is not None:
-                x, h = torch.split(x, self.split_sizes[i], dim=1)
+            if self.split_half and i != self.num_layers - 1:
+                x, h = torch.split(x, [x.shape[1] // 2, x.shape[1] - x.shape[1] // 2], dim=1)
             else:
                 h = x
             xs.append(x)

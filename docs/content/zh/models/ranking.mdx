@@ -133,7 +133,7 @@ model = DeepFM(
 
 | 参数 | 类型 | 说明 | 默认值 |
 | :--- | :--- | :--- | :--- |
-| `deep_features` | `list[Feature]` | Deep 分支特征列表（按 `squeeze_dim=True` 展平拼接，可混合稠密特征及不同 `embed_dim` 的稀疏/池化序列特征） | 必填 |
+| `deep_features` | `list[Feature]` | Deep 分支特征列表（可混合稠密特征与稀疏特征，同一分支内各稀疏特征的 `embed_dim` 需一致） | 必填 |
 | `fm_features` | `list[Feature]` | FM 分支特征列表（同时计算一阶线性项与二阶内积项，要求 `embed_dim` 一致） | 必填 |
 | `mlp_params` | `dict` | MLP 配置字典 | 必填 |
 
@@ -271,7 +271,7 @@ model = DCN(
 
 | 参数 | 类型 | 说明 | 默认值 |
 | :--- | :--- | :--- | :--- |
-| `features` | `list[Feature]` | Cross 与 Deep 分支共用的特征列表（支持混合稠密特征及不同 `embed_dim` 的稀疏/池化序列特征） | 必填 |
+| `features` | `list[Feature]` | Cross 与 Deep 分支共用的特征列表（可混合稠密特征与稀疏特征，各稀疏特征的 `embed_dim` 需一致） | 必填 |
 | `n_cross_layers` | `int` | Cross Network 堆叠层数 | 必填 |
 | `mlp_params` | `dict` | 并行 MLP 配置字典 | 必填 |
 

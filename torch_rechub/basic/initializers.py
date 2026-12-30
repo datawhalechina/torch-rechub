@@ -91,16 +91,10 @@ class Pretrained(object):
     """
 
     def __init__(self, embedding_weight, freeze=True):
-        if isinstance(embedding_weight, torch.Tensor):
-            self.embedding_weight = embedding_weight.detach().to(device="cpu", dtype=torch.float32).clone()
-        else:
-            self.embedding_weight = torch.as_tensor(embedding_weight, dtype=torch.float32).clone()
-        if self.embedding_weight.dim() != 2:
-            raise ValueError(f"Pretrained embedding_weight must be 2D, got shape {tuple(self.embedding_weight.shape)}.")
+        self.embedding_weight = torch.FloatTensor(embedding_weight)
         self.freeze = freeze
 
     def __call__(self, vocab_size, embed_dim, padding_idx=None):
-        if (vocab_size, embed_dim) != tuple(self.embedding_weight.shape):
-            raise ValueError(f"Pretrained weight shape {tuple(self.embedding_weight.shape)} does not match ({vocab_size}, {embed_dim}).")
+        assert vocab_size == self.embedding_weight.shape[0] and embed_dim == self.embedding_weight.shape[1]
         embed = torch.nn.Embedding.from_pretrained(self.embedding_weight.clone(), freeze=self.freeze, padding_idx=padding_idx)
         return embed

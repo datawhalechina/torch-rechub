@@ -49,8 +49,6 @@ def activation_layer(act_name):
             act_layer = nn.LeakyReLU()
         elif act_name.lower() == 'tanh':
             act_layer = nn.Tanh()
-        else:
-            raise NotImplementedError(f"Unsupported activation: {act_name}")
     elif issubclass(act_name, nn.Module):
         act_layer = act_name()
     else:

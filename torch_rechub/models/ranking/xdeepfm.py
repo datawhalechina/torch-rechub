@@ -33,6 +33,8 @@ class xDeepFM(nn.Module):
             raise ValueError("xDeepFM requires at least one sparse feature and uniform embed_dim.")
         if any(not isinstance(fea, DenseFeature) for fea in self.dense_features):
             raise ValueError("xDeepFM dense_features only supports DenseFeature.")
+        if not cin_size or (split_half and any(size < 2 for size in cin_size[:-1])):
+            raise ValueError("cin_size must be non-empty, and non-final widths must be >= 2 when split_half=True.")
 
         features = self.sparse_features + self.dense_features
         self.dims = sum([fea.embed_dim for fea in features])

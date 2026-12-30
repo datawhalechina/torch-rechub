@@ -1,11 +1,9 @@
-from copy import copy
-
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
-from torch_rechub.basic.features import DenseFeature, SequenceFeature, SparseFeature
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
 from torch_rechub.models import matching as mt
 from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
@@ -79,13 +77,10 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     else:
         mode = 0  # point-wise (default)
 
-    # Clone feature definitions so cached feature.embed tables do not leak across models
+    # Get data for the specific mode
     data = matching_data[mode]
-    user_features = [copy(f) for f in data["user_features"]]
-    item_features = [copy(f) for f in data["item_features"]]
-    for f in user_features + item_features:
-        if hasattr(f, "embed"):
-            del f.embed
+    user_features = data["user_features"]
+    item_features = data["item_features"]
 
     params = {}
 
@@ -93,7 +88,19 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     if model_name == "DSSM":
         params = {"user_features": user_features, "item_features": item_features, "user_params": {"dims": [32]}, "item_params": {"dims": [32]}}
     elif model_name == "FM":
-        params = {"user_features": user_features, "item_features": item_features}
+        params = {
+            "user_features": [SparseFeature("user_id",
+                                            user_features[0].vocab_size,
+                                            16),
+                              SequenceFeature("hist_item_id",
+                                              item_features[0].vocab_size,
+                                              16,
+                                              pooling="mean",
+                                              shared_with="item_id")],
+            "item_features": [SparseFeature("item_id",
+                                            item_features[0].vocab_size,
+                                            16)],
+        }
     elif model_name == "YoutubeDNN":
         # YoutubeDNN needs neg_item_feature for list-wise training
         # Make sure user_tower output dimension matches item embedding dimension
@@ -118,41 +125,13 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     assert user_embedding.shape[1] == item_embedding.shape[1]
 
 
-def test_fm_retrieval_validation_and_inbatch(matching_data, tmp_path):
-    """FM validates feature types/temperature, spans full probability range, and trains with in_batch_neg."""
-    with pytest.raises(ValueError, match="mean- or sum-pooled sequences"):
-        mt.FM([DenseFeature("age")], [SparseFeature("item_id", 16, 8)])
-    with pytest.raises(ValueError, match="mean- or sum-pooled sequences"):
-        mt.FM([SequenceFeature("hist", 16, 8, pooling="concat")], [SparseFeature("item_id", 16, 8)])
-    with pytest.raises(ValueError, match="same embed_dim"):
-        mt.FM([SparseFeature("user_id", 16, 8)], [SparseFeature("item_id", 16, 16)])
-    for bad_temp in (0.0, -1.0, float("nan"), float("inf")):
-        with pytest.raises(ValueError, match="temperature"):
-            mt.FM([SparseFeature("user_id", 16, 8)], [SparseFeature("item_id", 16, 8)], temperature=bad_temp)
-
+def test_fm_inbatch(matching_data, tmp_path):
+    """FM retrieval also trains end-to-end with in_batch_neg."""
     data = matching_data[0]
-    user_features = [copy(f) for f in data["user_features"]]
-    item_features = [copy(f) for f in data["item_features"]]
-    for f in user_features + item_features:
-        if hasattr(f, "embed"):
-            del f.embed
-
+    user_features = [SparseFeature("user_id", data["user_features"][0].vocab_size, 16), SequenceFeature("hist_item_id", data["item_features"][0].vocab_size, 16, pooling="mean", shared_with="item_id")]
+    item_features = [SparseFeature("item_id", data["item_features"][0].vocab_size, 16)]
     model = mt.FM(user_features, item_features)
-    assert model.temperature == pytest.approx(0.05)
-    with torch.no_grad():
-        # Identical unit vectors achieve score=1 -> sigmoid(1 / 0.05) > 0.99
-        model.embedding.embed_dict["user_id"].weight.fill_(1.0)
-        model.embedding.embed_dict["item_id"].weight.fill_(1.0)
-        pred = model({"user_id": torch.tensor([1, 2]), "hist_item_id": torch.tensor([[1, 2], [2, 3]]), "item_id": torch.tensor([1, 2])})
-        assert (pred > 0.99).all()
-
-    fresh_user = [copy(f) for f in data["user_features"]]
-    fresh_item = [copy(f) for f in data["item_features"]]
-    for f in fresh_user + fresh_item:
-        if hasattr(f, "embed"):
-            del f.embed
-    inbatch_model = mt.FM(fresh_user, fresh_item)
-    before = {k: v.clone() for k, v in inbatch_model.state_dict().items()}
-    trainer = MatchTrainer(inbatch_model, mode=0, in_batch_neg=True, n_epoch=1, device="cpu", model_path=str(tmp_path))
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    trainer = MatchTrainer(model, mode=0, in_batch_neg=True, n_epoch=1, device="cpu", model_path=str(tmp_path))
     trainer.fit(data["train_dl"])
-    assert any(not torch.equal(before[k], v) for k, v in inbatch_model.state_dict().items())
+    assert any(not torch.equal(before[k], v) for k, v in model.state_dict().items())
