@@ -17,7 +17,7 @@
 <li><strong>特征声明与表征层（Features &amp; Embedding）</strong>
 通过 <code>DenseFeature</code>（连续数值/稠密向量）、<code>SparseFeature</code>（离散类别 ID）和 <code>SequenceFeature</code>（定长 Padding 行为序列或多值特征）声明输入字段的元信息，支持通过 <code>shared_with</code> 实现跨字段共享同一张 Embedding 表（如历史行为序列与候选物品共用物品表）。底层的 <code>EmbeddingLayer</code> 自动根据特征声明完成查表、Padding 掩码（Mask）过滤、序列池化与张量拼接（详见<a href="/torch-rechub/zh/core/features">特征定义</a>）。</li>
 <li><strong>公共算子与模型层（Layers &amp; Models）</strong>
-在 <code>torch_rechub.basic.layers</code> 中沉淀了 <code>FM</code>、<code>CrossNetwork</code>、<code>CIN</code>、<code>SENET</code>、<code>BiLinearInteraction</code>、<code>ActivationUnit</code>（Target Attention）、<code>AUGRU</code>、<code>HSTULayer</code> 等核心推荐算子，并在此之上组合出各领域的完整模型，二次开发或魔改结构只需关注对应模型的 <code>forward</code> 逻辑。</li>
+在 <code>torch_rechub.basic.layers</code> 中沉淀了 <code>FeatureLinear</code>、<code>FM</code>、<code>CrossNetwork</code>、<code>CIN</code>、<code>SENET</code>、<code>BiLinearInteraction</code>、<code>ActivationUnit</code>（Target Attention）、<code>AUGRU</code>、<code>HSTULayer</code> 等核心推荐算子，并在此之上组合出各领域的完整模型，二次开发或魔改结构只需关注对应模型的 <code>forward</code> 逻辑。</li>
 <li><strong>训练器与部署组件（Trainers &amp; Serving）</strong>
 按学习范式解耦出专用训练器，统一接管混合损失计算、Embedding/Dense 独立正则化、验证集早停（Early Stopping）与最优权重持久化（详见<a href="/torch-rechub/zh/core/evaluation">训练与评估</a>）。训练完成后，排序与多任务模型可直接导出为 ONNX 接入推理服务，召回双塔模型支持分拆导出用户塔与物品塔并构建近似最近邻（ANN）向量索引（详见<a href="/torch-rechub/zh/serving/intro">生产部署导览</a>）。</li>
 </ol>
@@ -38,14 +38,14 @@
 <tr>
 <td style="text-align: left"><strong>候选召回</strong></td>
 <td style="text-align: left">从海量物品库中为每个用户快速筛选百/千级候选集；输入为用户画像、历史交互序列与全量物品表</td>
-<td style="text-align: left"><code>DSSM</code>、<code>YouTubeDNN</code>、<code>MIND</code>、<code>ComiRec</code>、<code>SASRec</code>、<code>SINE</code></td>
+<td style="text-align: left"><code>DSSM</code>、<code>FM</code>、<code>YouTubeDNN</code>、<code>MIND</code>、<code>ComiRec</code>、<code>SASRec</code>、<code>SINE</code></td>
 <td style="text-align: left"><code>MatchTrainer</code>（支持 Point / Pair / List-wise 及批内负采样）</td>
 <td style="text-align: left"><a href="/torch-rechub/zh/models/matching">召回模型库</a> · <a href="/torch-rechub/zh/tutorials/retrieval">召回实战教程</a></td>
 </tr>
 <tr>
 <td style="text-align: left"><strong>排序 / CTR 预估</strong></td>
 <td style="text-align: left">对曝光候选精准预估点击率或转化分数并重排；输入为用户、候选物品、上下文及行为序列特征</td>
-<td style="text-align: left"><code>WideDeep</code>、<code>DeepFM</code>、<code>DCNv2</code>、<code>FiBiNet</code>、<code>AutoInt</code>、<code>DIN</code>、<code>DIEN</code>、<code>BST</code></td>
+<td style="text-align: left"><code>WideDeep</code>、<code>DeepFM</code>、<code>xDeepFM</code>、<code>NFM</code>、<code>PNN</code>、<code>DCNv2</code>、<code>FiBiNet</code>、<code>AutoInt</code>、<code>NCF</code>、<code>MLR</code>、<code>DIN</code>、<code>DIEN</code>、<code>BST</code></td>
 <td style="text-align: left"><code>CTRTrainer</code></td>
 <td style="text-align: left"><a href="/torch-rechub/zh/models/ranking">排序模型库</a> · <a href="/torch-rechub/zh/tutorials/ctr">排序实战教程</a></td>
 </tr>

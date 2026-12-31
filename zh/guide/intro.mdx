@@ -29,7 +29,7 @@ Torch-RecHub 以 **`{feature_name: Tensor}` 字典输入** 作为贯穿数据处
 2. **特征声明与表征层（Features & Embedding）**
    通过 `DenseFeature`（连续数值/稠密向量）、`SparseFeature`（离散类别 ID）和 `SequenceFeature`（定长 Padding 行为序列或多值特征）声明输入字段的元信息，支持通过 `shared_with` 实现跨字段共享同一张 Embedding 表（如历史行为序列与候选物品共用物品表）。底层的 `EmbeddingLayer` 自动根据特征声明完成查表、Padding 掩码（Mask）过滤、序列池化与张量拼接（详见[特征定义](/torch-rechub/zh/core/features)）。
 3. **公共算子与模型层（Layers & Models）**
-   在 `torch_rechub.basic.layers` 中沉淀了 `FM`、`CrossNetwork`、`CIN`、`SENET`、`BiLinearInteraction`、`ActivationUnit`（Target Attention）、`AUGRU`、`HSTULayer` 等核心推荐算子，并在此之上组合出各领域的完整模型，二次开发或魔改结构只需关注对应模型的 `forward` 逻辑。
+   在 `torch_rechub.basic.layers` 中沉淀了 `FeatureLinear`、`FM`、`CrossNetwork`、`CIN`、`SENET`、`BiLinearInteraction`、`ActivationUnit`（Target Attention）、`AUGRU`、`HSTULayer` 等核心推荐算子，并在此之上组合出各领域的完整模型，二次开发或魔改结构只需关注对应模型的 `forward` 逻辑。
 4. **训练器与部署组件（Trainers & Serving）**
    按学习范式解耦出专用训练器，统一接管混合损失计算、Embedding/Dense 独立正则化、验证集早停（Early Stopping）与最优权重持久化（详见[训练与评估](/torch-rechub/zh/core/evaluation)）。训练完成后，排序与多任务模型可直接导出为 ONNX 接入推理服务，召回双塔模型支持分拆导出用户塔与物品塔并构建近似最近邻（ANN）向量索引（详见[生产部署导览](/torch-rechub/zh/serving/intro)）。
 
@@ -41,8 +41,8 @@ Torch-RecHub 以 **`{feature_name: Tensor}` 字典输入** 作为贯穿数据处
 
 | 任务方向 | 核心问题与输入形态 | 代表模型 | 配套训练器 | 推荐阅读入口 |
 | :--- | :--- | :--- | :--- | :--- |
-| **候选召回** | 从海量物品库中为每个用户快速筛选百/千级候选集；输入为用户画像、历史交互序列与全量物品表 | `DSSM`、`YouTubeDNN`、`MIND`、`ComiRec`、`SASRec`、`SINE` | `MatchTrainer`（支持 Point / Pair / List-wise 及批内负采样） | [召回模型库](/torch-rechub/zh/models/matching) · [召回实战教程](/torch-rechub/zh/tutorials/retrieval) |
-| **排序 / CTR 预估** | 对曝光候选精准预估点击率或转化分数并重排；输入为用户、候选物品、上下文及行为序列特征 | `WideDeep`、`DeepFM`、`DCNv2`、`FiBiNet`、`AutoInt`、`DIN`、`DIEN`、`BST` | `CTRTrainer` | [排序模型库](/torch-rechub/zh/models/ranking) · [排序实战教程](/torch-rechub/zh/tutorials/ctr) |
+| **候选召回** | 从海量物品库中为每个用户快速筛选百/千级候选集；输入为用户画像、历史交互序列与全量物品表 | `DSSM`、`FM`、`YouTubeDNN`、`MIND`、`ComiRec`、`SASRec`、`SINE` | `MatchTrainer`（支持 Point / Pair / List-wise 及批内负采样） | [召回模型库](/torch-rechub/zh/models/matching) · [召回实战教程](/torch-rechub/zh/tutorials/retrieval) |
+| **排序 / CTR 预估** | 对曝光候选精准预估点击率或转化分数并重排；输入为用户、候选物品、上下文及行为序列特征 | `WideDeep`、`DeepFM`、`xDeepFM`、`NFM`、`PNN`、`DCNv2`、`FiBiNet`、`AutoInt`、`NCF`、`MLR`、`DIN`、`DIEN`、`BST` | `CTRTrainer` | [排序模型库](/torch-rechub/zh/models/ranking) · [排序实战教程](/torch-rechub/zh/tutorials/ctr) |
 | **多任务学习** | 在单次前向推理中联合预估点击、加购、购买或时长等多个关联目标，缓解样本选择偏差与任务冲突 | `SharedBottom`、`ESMM`、`MMoE`、`PLE`、`AITM` | `MTLTrainer`（可选 UWL 任务损失加权） | [多任务模型库](/torch-rechub/zh/models/mtl) · [多任务实战教程](/torch-rechub/zh/tutorials/pipeline) |
 | **序列与生成式推荐** | 基于时序交互序列直接自回归预测下一物品，或通过残差量化语义 ID（Semantic ID）生成推荐结果 | `HSTU`、`HLLM`、`RQ-VAE`、`TIGER` | `SeqTrainer` / `RQVAETrainer` | [生成式模型库](/torch-rechub/zh/models/generative) |
 

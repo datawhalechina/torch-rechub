@@ -17,7 +17,7 @@ Encoded feature columns and labels are wrapped in standard PyTorch <code>DataLoa
 <li><strong>Features and Embeddings</strong>
 Declare input fields with <code>DenseFeature</code> for continuous values or dense vectors, <code>SparseFeature</code> for categorical IDs, and <code>SequenceFeature</code> for padded, fixed-length behavior sequences or multivalued features. With <code>shared_with</code>, fields can share an embedding table, such as a movie history and a candidate movie. <code>EmbeddingLayer</code> uses these declarations to look up embeddings, mask padding, pool sequences, and concatenate tensors. See <a href="/torch-rechub/core/features">Feature Definitions</a>.</li>
 <li><strong>Layers and Models</strong>
-Recommendation building blocks include <code>FM</code>, <code>CrossNetwork</code>, <code>CIN</code>, <code>SENET</code>, <code>BiLinearInteraction</code>, <code>ActivationUnit</code> (target attention), <code>AUGRU</code>, and <code>HSTULayer</code>. The framework combines its basic layers (<code>torch_rechub.basic.layers</code>) and model-specific operations into complete models for each task. To customize an architecture, start with the model’s <code>forward</code> method.</li>
+Recommendation building blocks include <code>FeatureLinear</code>, <code>FM</code>, <code>CrossNetwork</code>, <code>CIN</code>, <code>SENET</code>, <code>BiLinearInteraction</code>, <code>ActivationUnit</code> (target attention), <code>AUGRU</code>, and <code>HSTULayer</code>. The framework combines its basic layers (<code>torch_rechub.basic.layers</code>) and model-specific operations into complete models for each task. To customize an architecture, start with the model’s <code>forward</code> method.</li>
 <li><strong>Trainers and Serving</strong>
 Task-specific trainers handle combined losses, separate regularization of embedding and dense parameters, validation-based early stopping, and saving the best weights. See <a href="/torch-rechub/core/evaluation">Training and Evaluation</a>. After training, ranking and multi-task models can be exported to ONNX for serving. Retrieval models support exporting the user and item towers separately and building an approximate nearest-neighbor (ANN) index. See the <a href="/torch-rechub/serving/intro">Serving Overview</a>.</li>
 </ol>
@@ -38,14 +38,14 @@ Task-specific trainers handle combined losses, separate regularization of embedd
 <tr>
 <td style="text-align: left"><strong>Candidate retrieval</strong></td>
 <td style="text-align: left">Quickly select hundreds or thousands of candidates per user from a large catalog using user profiles, interaction histories, and the full item table.</td>
-<td style="text-align: left"><code>DSSM</code>, <code>YouTubeDNN</code>, <code>MIND</code>, <code>ComiRec</code>, <code>SASRec</code>, <code>SINE</code></td>
+<td style="text-align: left"><code>DSSM</code>, <code>FM</code>, <code>YouTubeDNN</code>, <code>MIND</code>, <code>ComiRec</code>, <code>SASRec</code>, <code>SINE</code></td>
 <td style="text-align: left"><code>MatchTrainer</code> (pointwise, pairwise, and listwise training, plus in-batch negative sampling)</td>
 <td style="text-align: left"><a href="/torch-rechub/models/matching">Retrieval models</a> · <a href="/torch-rechub/tutorials/retrieval">Retrieval tutorial</a></td>
 </tr>
 <tr>
 <td style="text-align: left"><strong>Ranking / CTR prediction</strong></td>
 <td style="text-align: left">Estimate click or conversion scores to rerank candidates using user, item, context, and behavior sequence features.</td>
-<td style="text-align: left"><code>WideDeep</code>, <code>DeepFM</code>, <code>DCNv2</code>, <code>FiBiNet</code>, <code>AutoInt</code>, <code>DIN</code>, <code>DIEN</code>, <code>BST</code></td>
+<td style="text-align: left"><code>WideDeep</code>, <code>DeepFM</code>, <code>xDeepFM</code>, <code>NFM</code>, <code>PNN</code>, <code>DCNv2</code>, <code>FiBiNet</code>, <code>AutoInt</code>, <code>NCF</code>, <code>MLR</code>, <code>DIN</code>, <code>DIEN</code>, <code>BST</code></td>
 <td style="text-align: left"><code>CTRTrainer</code></td>
 <td style="text-align: left"><a href="/torch-rechub/models/ranking">Ranking models</a> · <a href="/torch-rechub/tutorials/ctr">Ranking tutorial</a></td>
 </tr>

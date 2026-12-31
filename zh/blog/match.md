@@ -16,7 +16,7 @@ sidebar: {"label": "召回模型训练指南"}
 
 | `mode` | 训练范式 | 单条样本输入结构 | 损失函数 | 代表模型 |
 | :---: | :--- | :--- | :--- | :--- |
-| `0` | **Point-wise**（逐点二分类） | `(user, item, label ∈ {0, 1})` | 二元交叉熵 `BCELoss`（开启 `in_batch_neg=True` 时转为全批交叉熵） | `DSSM` |
+| `0` | **Point-wise**（逐点二分类） | `(user, item, label ∈ {0, 1})` | 二元交叉熵 `BCELoss`（开启 `in_batch_neg=True` 时转为全批交叉熵） | `DSSM`、`FM` |
 | `1` | **Pair-wise**（成对排序） | `(user, pos_item, neg_item)` | 贝叶斯个性化排序损失 `BPRLoss` | `FaceBookDSSM`、`SASRec`（正负序列） |
 | `2` | **List-wise**（列表多分类） | `(user, pos_item, [neg_1, ..., neg_K])`，目标下标固定为 `0` | 多分类交叉熵 `CrossEntropyLoss` | `YoutubeDNN`、`MIND`、`ComiRec`、`GRU4Rec`、`SINE` |
 

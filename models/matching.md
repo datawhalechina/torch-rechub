@@ -15,11 +15,12 @@ For the complete workflow from sequence construction to vector export and retrie
 
 ## Retrieval model comparison
 
-Torch-RecHub includes 12 retrieval models trained with `MatchTrainer`. Set `model.mode` to `"user"` or `"item"` to extract the corresponding tower's representations.
+Torch-RecHub includes 13 retrieval models trained with `MatchTrainer`. Set `model.mode` to `"user"` or `"item"` to extract the corresponding tower's representations.
 
 | Model | Family | Default `MatchTrainer` mode | User representation | Mechanism and use |
 | :--- | :--- | :---: | :--- | :--- |
 | `DSSM` | Two-tower baseline | `0` (pointwise, also supports `in_batch_neg`) | One vector `(B, D)` | Independent MLPs and L2-normalized cosine matching for general-purpose retrieval |
+| `FM` | Lightweight two-tower | `0` (pointwise, also supports `in_batch_neg`) | One vector `(B, D)` | Sums field embeddings per tower with L2 normalization and no MLP layers for fast baseline retrieval |
 | `FaceBookDSSM` | Pairwise two-tower ranking | `1` (pairwise BPR) | One vector `(B, D)` | The positive and negative item in each example share an item tower. Training maximizes their score difference. |
 | `YoutubeDNN` | Deep sequential two-tower model | `2` (listwise softmax) | One vector `(B, D)` | Concatenates a pooled history with profile features, projects them through an MLP, and takes a temperature-scaled dot product with item embeddings |
 | `YoutubeSBC` | Sampling-bias-corrected two-tower model | `2` (in-batch sampling correction) | One vector `(B, D)` | Subtracts $$\ln p_j$$ from in-batch cosine scores to correct oversampling of popular items |
@@ -184,13 +185,54 @@ model = YoutubeSBC(
 
 ---
 
+### 5. FM [#_5-fm]
+
+**Two-tower FM (DeepMatch retrieval variant)** omits hidden MLP layers. Each tower sums its categorical embeddings (and mean- or sum-pooled sequence embeddings) and applies **L2 normalization**, capturing cross-tower inner products through cosine similarity:
+
+$$
+\hat{y} = \sigma\left(\left\langle \text{L2Norm}\left(\sum_{a \in U} v_a\right),\; \text{L2Norm}\left(\sum_{b \in I} v_b\right) \right\rangle\right)
+$$
+
+Like `DSSM`, the pointwise forward pass outputs $$\sigma(\langle u, v \rangle)$$ without temperature division, while `MatchTrainer(..., in_batch_neg=True)` divides the batch cosine similarity matrix by `temperature` (default `0.05`) before cross-entropy. Every feature across both towers must be a `SparseFeature` or a `mean`-/`sum`-pooled `SequenceFeature` sharing the same `embed_dim`.
+
+```python
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.matching import FM
+
+user_features = [
+    SparseFeature("user_id", vocab_size=10000, embed_dim=32),
+    SequenceFeature("hist_item_id", vocab_size=100000, embed_dim=32,
+                    pooling="mean", shared_with="item_id", padding_idx=0),
+]
+item_features = [
+    SparseFeature("item_id", vocab_size=100000, embed_dim=32, padding_idx=0),
+    SparseFeature("category", vocab_size=1000, embed_dim=32, padding_idx=0),
+]
+
+model = FM(
+    user_features=user_features,
+    item_features=item_features,
+    temperature=0.05,
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `user_features` | `list[Feature]` | User `SparseFeature` and `mean`-/`sum`-pooled `SequenceFeature` fields | Required |
+| `item_features` | `list[Feature]` | Item fields sharing the same `embed_dim` as `user_features` | Required |
+| `temperature` | `float` | Similarity temperature for cross-entropy training with in-batch negatives. Must be `> 0`. | `0.05` |
+
+**Paper & reference:** Rendle, Steffen. *"Factorization Machines."* ICDM 2010 (following the two-tower retrieval formulation in DeepMatch `FM`).
+
+---
+
 ## 2. Multi-interest retrieval and dynamic routing [#_2-multi-interest-retrieval-and-dynamic-routing]
 
 A single user vector can struggle to represent widely separated interests. `MIND`, `ComiRecDR`, and `ComiRecSA` produce $$K$$ orthogonal or otherwise distinct interest vectors in the user tower, with shape **`(batch_size, interest_num, embed_dim)`**.
 - **Training.** Label-aware hard selection chooses the interest capsule with the largest inner product with the current positive item and uses it to update the loss.
 - **Online retrieval.** Query the item ANN index separately for each of the $$K$$ interests, merge results by similarity, and deduplicate the candidates.
 
-### 5. MIND [#_5-mind]
+### 6. MIND [#_6-mind]
 
 **MIND** clusters interaction history into `interest_num` high-level interest capsules with a **dynamic routing capsule network**. The optional adaptive capsule count follows the paper's heuristic $$K'_u = \max(1, \min(K, \lfloor \log_2 |I_u| \rfloor))$$, reducing redundant, noisy capsules for new users with short histories.
 
@@ -224,7 +266,7 @@ model = MIND(
 
 ---
 
-### 6. ComiRecDR and ComiRecSA [#_6-comirecdr-and-comirecsa]
+### 7. ComiRecDR and ComiRecSA [#_7-comirecdr-and-comirecsa]
 
 **ComiRec** provides two multi-interest extractors:
 - **`ComiRecDR`** clusters interests with a dynamic routing capsule network that uses a bilinear mapping.
@@ -264,7 +306,7 @@ sa_model = ComirecSA(
 
 ---
 
-### 7. SINE [#_7-sine]
+### 8. SINE [#_8-sine]
 
 **SINE (Sparse Interest Network)** maintains a site-wide pool of `num_concept` concept prototypes. For each behavior sequence, it activates the top `num_intention` prototypes and uses intent attention to combine them into a single user vector `(B, embedding_dim)`. This retains multi-interest modeling while allowing efficient single-vector ANN retrieval.
 
@@ -294,7 +336,7 @@ model = SINE(
 
 The following four models capture **interaction order and shifts between short- and long-term intent**. Each returns one user vector `(B, D)`.
 
-### 8. GRU4Rec [#_8-gru4rec]
+### 9. GRU4Rec [#_9-gru4rec]
 
 A `GRU` encodes an item history with `pooling="concat"`. The model concatenates its final hidden state with static user features and uses an MLP to project into the item embedding space. Train it with `MatchTrainer(mode=2)`.
 
@@ -315,7 +357,7 @@ model = GRU4Rec(
 
 ---
 
-### 9. NARM and 10. STAMP [#_9-narm-and-10-stamp]
+### 10. NARM and 11. STAMP [#_10-narm-and-11-stamp]
 
 `NARM` and `STAMP` are classic session-based recommenders. By default they score the full item vocabulary and use the target item ID as the training label. Passing the optional `item_feature` enables independent tower export and in-batch negative sampling.
 
@@ -347,7 +389,7 @@ stamp_model = STAMP(
 
 ---
 
-### 11. SASRec [#_11-sasrec]
+### 12. SASRec [#_12-sasrec]
 
 **SASRec (Self-Attentive Sequential Recommendation)** models user sequences with stacked unidirectional self-attention, learned position encodings, and a lower-triangular causal mask.
 - For per-position training, pass three `SequenceFeature` objects in `features`, in the order history, positive items, negative items. Use `pooling="concat"` for all three. Keep the default `item_feature=None` and use `MatchTrainer(mode=1)` to compute BPR loss on the paired scores.

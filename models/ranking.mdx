@@ -15,19 +15,25 @@ For a full preprocessing and training example, see [Quick start](/torch-rechub/g
 
 ## Ranking model comparison
 
-Torch-RecHub includes 13 ranking models in two families: **feature interaction** and **sequential behavior modeling**.
+Torch-RecHub includes 19 ranking models in two families: **feature interaction** and **sequential behavior modeling**.
 
 | Model | Family | Main mechanism | Input requirements or configuration | Typical use |
 | :--- | :--- | :--- | :--- | :--- |
-| `WideDeep` | Feature interaction | First-order linear memorization (LR) and implicit higher-order interactions (MLP) | Wide and Deep concatenate their features separately. Sparse features within each branch must have the same dimension. | CTR baseline with manually crossed features or high-cardinality IDs |
+| `WideDeep` | Feature interaction | First-order linear memorization (LR) and implicit higher-order interactions (MLP) | Wide and Deep flatten and concatenate their respective features | CTR baseline with manually crossed features or high-cardinality IDs |
+| `FNN` | Feature interaction | Serial feature embeddings (optionally FM-pretrained) into a `tanh` MLP | Accepts sparse, dense, and `mean`-/`sum`-pooled sequence features | Studying early deep CTR architectures or warm-starting from FM weights |
+| `PNN` | Feature interaction | Concatenates flattened embeddings and upper-triangular pairwise inner products into an MLP (IPNN) | At least two equal-dimensional sparse fields; `dense_features` accepts only `DenseFeature` | Highlighting explicit pairwise inner-product signals without manual crosses |
 | `DeepFM` | Feature interaction | Second-order FM inner products and an MLP with shared sparse embeddings | All `fm_features` must have the same `embed_dim` | General-purpose baseline without manual feature crosses |
+| `NFM` | Feature interaction | First-order linear terms plus Bi-Interaction pooling with BatchNorm and Dropout before an MLP | At least two equal-dimensional sparse fields; `dense_features` accepts only `DenseFeature` | Compressing pairwise crosses into one vector before deep nonlinear layers |
+| `xDeepFM` | Feature interaction | First-order linear terms, vector-wise explicit crosses (CIN), and a parallel MLP | Equal-dimensional `sparse_features`; non-final `cin_size` widths `>= 2` when `split_half=True` | Tabular ranking requiring bounded-degree vector-wise explicit crosses |
 | `AFM` | Feature interaction | Attention-weighted pairwise elementwise products | `fm_features` must contain only sparse features of the specified `embed_dim` | Moderate field counts where interpretable second-order interactions matter |
 | `DeepFFM` / `FatDeepFFM` | Feature interaction | Field-aware second-order interactions (FFM), with CENet field attention in FAT | Set each `cross_features` vocabulary size to `original vocabulary size × number of fields` | Fine-grained interactions among categorical fields, with additional memory cost |
 | `FiBiNet` | Feature interaction | Dynamic SENET field weighting and bilinear feature interactions | `features` must be independent `SparseFeature` fields of equal dimension | Noisy fields and asymmetric interactions between fields |
-| `DCN` | Feature interaction | Explicit bounded-degree polynomial interactions (vector CrossNet) and an MLP | Supports dense features and equal-dimensional sparse features | Parameter-efficient baseline for explicit higher-order interactions |
+| `DCN` | Feature interaction | Explicit bounded-degree polynomial interactions (vector CrossNet) and an MLP | Flattens and concatenates dense and sparse features of arbitrary widths | Parameter-efficient baseline for explicit higher-order interactions |
 | `DCNv2` | Feature interaction | Matrix-based explicit crosses and a low-rank mixture of experts (MoE) | Supports `"parallel"`, `"stacked"`, and `"crossnet_only"` | Large-scale ranking with tabular and sparse features |
 | `EDCN` | Feature interaction | Layer-wise bridges between Cross and Deep, with soft field-level gates | Each MLP's width is automatically matched to the total input dimension | Deep crosses where parallel branches need to exchange information |
 | `AutoInt` | Feature interaction | Residual multi-head self-attention learns higher-order combinations | At least one sparse feature, and a common `embed_dim` for all sparse features | Learning higher-order combinations and analyzing attention weights |
+| `NCF` | Collaborative filtering | Fuses GMF and MLP branches built on separate user and item embedding tables (NeuMF) | Combined `embed_dim` of `user_features` must equal that of `item_features` | Implicit-feedback user–item collaborative filtering baseline |
+| `MLR` | Piecewise linear | Softmax region gate mixes the probabilities of independent logistic regression experts (LS-PLM) | Accepts sparse, dense, and pooled sequence features with `region_num >= 1` | High-dimensional sparse CTR prediction without deep MLP towers |
 | `DIN` | Sequence modeling | Target attention conditioned on the candidate, with Dice activation | `history_features` and `target_features` must match in order | Users with diverse interests and short- to medium-length click histories |
 | `DIEN` | Sequence modeling | GRU interest extraction with positive/negative auxiliary loss, followed by AUGRU interest evolution | Set `loss_mode=False` on `CTRTrainer` and supply a sampled negative history | E-commerce or content recommendations with interests that change over time |
 | `BST` | Sequence modeling | Positional encoding and a Transformer encoder over history and target | Total history dimension must equal total target dimension and be divisible by `nhead` | Long-range dependencies and co-occurrence patterns within behavior sequences |
@@ -379,11 +385,174 @@ model = AutoInt(
 
 ---
 
+### 10. FNN [#_10-fnn]
+
+**FNN (Factorization-machine supported Neural Network)** feeds concatenated field embeddings directly through a feedforward network (`Embedding -> MLP -> Sigmoid`) without a parallel wide shortcut to the output, defaulting to `"tanh"` hidden activations as in the paper. To warm-start from a trained FM, attach `Pretrained(weights, freeze=False)` initializers to the sparse features.
+
+```python
+from torch_rechub.models.ranking import FNN
+
+model = FNN(
+    features=sparse_features + dense_features,
+    mlp_params={"dims": [256, 128, 64], "dropout": 0.2},  # Defaults to "tanh" activation
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | Input features fed into the MLP (supports sparse features of any width, dense features, and `mean`-/`sum`-pooled sequences) | Required |
+| `mlp_params` | `dict` | MLP configuration; `activation` defaults to `"tanh"` when omitted | Required |
+
+**Paper:** Zhang, Weinan, Tianming Du, and Jun Wang. *"Deep Learning over Multi-field Categorical Data: A Case Study on User Response Prediction."* ECIR 2016.
+
+---
+
+### 11. PNN [#_11-pnn]
+
+**PNN (Product-based Neural Network, inner-product IPNN)** inserts an explicit product layer between the embedding table and the MLP, concatenating the flattened linear signals $$z$$ with the $$F(F-1)/2$$ distinct upper-triangular pairwise inner products $$p_{i,j} = \langle f_i, f_j \rangle$$ (and optional dense values):
+
+$$
+\hat{y} = \sigma\left(f_{\text{MLP}}\left([f_1, \dots, f_F,\; \langle f_1, f_2 \rangle, \dots, \langle f_{F-1}, f_F \rangle,\; x_{\text{dense}}]\right)\right)
+$$
+
+```python
+from torch_rechub.models.ranking import PNN
+
+model = PNN(
+    sparse_features=sparse_features,
+    dense_features=dense_features,
+    mlp_params={"dims": [256, 128, 64], "dropout": 0.2, "activation": "relu"},
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `sparse_features` | `list[Feature]` | At least two equal-dimensional sparse or pooled sequence fields for pairwise inner products | Required |
+| `dense_features` | `list[DenseFeature]` | Continuous numeric features (pass `[]` when none exist) | Required |
+| `mlp_params` | `dict` | MLP configuration | Required |
+
+**Paper:** Qu, Yanru, et al. *"Product-based Neural Networks for User Response Prediction."* ICDM 2016.
+
+---
+
+### 12. NFM [#_12-nfm]
+
+Where a standard FM sums its second-order interactions linearly, **NFM (Neural Factorization Machine)** introduces a **Bi-Interaction pooling layer** that collapses all pairwise Hadamard products into one $$k$$-dimensional vector in $$O(kF)$$ time, applies **BatchNorm** and optional Dropout before feeding an MLP, and adds a first-order `FeatureLinear` term:
+
+$$
+f_{\text{BI}}(\mathcal{V}_x) = \frac{1}{2}\left[\left(\sum_{i = 1}^{F} v_i\right)^2 - \sum_{i = 1}^{F} v_i^2\right], \quad \hat{y} = \sigma\left(y_{\text{linear}}(x) + f_{\text{MLP}}\left(\text{Dropout}(\text{BN}(f_{\text{BI}}))\;\|\;x_{\text{dense}}\right)\right)
+$$
+
+```python
+from torch_rechub.models.ranking import NFM
+
+model = NFM(
+    sparse_features=sparse_features,
+    dense_features=dense_features,
+    mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    bi_dropout=0.1,
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `sparse_features` | `list[Feature]` | At least two equal-dimensional sparse or pooled sequence fields for Bi-Interaction pooling | Required |
+| `dense_features` | `list[DenseFeature]` | Continuous numeric fields routed to both `FeatureLinear` and the MLP (pass `[]` if none) | Required |
+| `mlp_params` | `dict` | MLP configuration (setting `batchnorm=False` also disables BatchNorm after Bi-Interaction) | Required |
+| `bi_dropout` | `float` | Dropout probability applied after Bi-Interaction pooling and BatchNorm | `0.0` |
+
+**Paper:** He, Xiangnan, and Tat-Seng Chua. *"Neural Factorization Machines for Sparse Predictive Analytics."* SIGIR 2017.
+
+---
+
+### 13. xDeepFM [#_13-xdeepfm]
+
+Whereas DCN crosses flattened **bit-wise** coordinates across field boundaries, **xDeepFM** introduces a **Compressed Interaction Network (CIN)** for bounded-degree **vector-wise** crosses: each CIN layer forms the outer product along each embedding coordinate between the previous state $$X^{k-1} \in \mathbb{R}^{H_{k-1} \times D}$$ and input $$X^0 \in \mathbb{R}^{m \times D}$$, compresses it into $$H_k$$ feature maps via $$1 \times 1$$ convolutions, sum-pools across $$D$$, and combines the result with a linear term and a parallel MLP.
+
+```python
+from torch_rechub.models.ranking import xDeepFM
+
+model = xDeepFM(
+    sparse_features=sparse_features,
+    dense_features=dense_features,
+    mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"},
+    cin_size=(128, 128),
+    split_half=True,
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `sparse_features` | `list[Feature]` | Equal-dimensional sparse or pooled sequence fields fed to CIN and the MLP (at least one field) | Required |
+| `dense_features` | `list[DenseFeature]` | Continuous numeric features fed to `FeatureLinear` and the MLP (pass `[]` if none) | Required |
+| `mlp_params` | `dict` | Parallel MLP configuration | Required |
+| `cin_size` | `list \| tuple` | Output channel widths per CIN layer (non-final widths must be `>= 2` when `split_half=True`) | `(16, 16)` |
+| `split_half` | `bool` | Split non-final CIN feature maps into a direct output half and a next-layer hidden half | `True` |
+
+**Paper:** Lian, Jianxun, et al. *"xDeepFM: Combining Explicit and Implicit Feature Interactions for Recommender Systems."* KDD 2018.
+
+---
+
+### 14. NCF [#_14-ncf]
+
+**NCF (Neural Collaborative Filtering / NeuMF)** scores user–item pairs by fusing two collaborative filtering branches equipped with **independent embedding tables**:
+- **GMF (Generalized Matrix Factorization):** computes the elementwise Hadamard product $$p_u^G \odot q_i^G$$;
+- **MLP branch:** concatenates separate user and item embeddings and passes them through nonlinear hidden layers before a final linear layer and sigmoid fuse both representations.
+
+```python
+from torch_rechub.models.ranking import NCF
+
+user_features = [SparseFeature("user_id", vocab_size=10000, embed_dim=16)]
+item_features = [SparseFeature("item_id", vocab_size=50000, embed_dim=16)]
+
+model = NCF(
+    user_features=user_features,
+    item_features=item_features,
+    mlp_params={"dims": [64, 32, 16], "dropout": 0.2, "activation": "relu"},
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `user_features` | `list[Feature]` | User fields (cloned internally for GMF and MLP without mutating caller `Feature` caches) | Required |
+| `item_features` | `list[Feature]` | Item fields whose combined `embed_dim` matches `user_features` | Required |
+| `mlp_params` | `dict` | Hidden-layer configuration for the MLP branch | Required |
+
+**Paper:** He, Xiangnan, et al. *"Neural Collaborative Filtering."* WWW 2017.
+
+---
+
+### 15. MLR [#_15-mlr]
+
+**MLR (Mixed Logistic Regression, or LS-PLM)** partitions the feature space softly across `region_num` slices with a softmax linear gate $$u_i^\top x$$ and takes the weighted sum of independent logistic regression experts $$\sigma(w_i^\top x)$$:
+
+$$
+\hat{y} = \sum_{i = 1}^{m} \frac{\exp(u_i^\top x)}{\sum_{j = 1}^{m} \exp(u_j^\top x)} \cdot \sigma(w_i^\top x)
+$$
+
+```python
+from torch_rechub.models.ranking import MLR
+
+model = MLR(
+    features=sparse_features + dense_features,
+    region_num=4,
+)
+```
+
+| Parameter | Type | Description | Default |
+| :--- | :--- | :--- | :--- |
+| `features` | `list[Feature]` | Features shared by the region gate and linear experts (sparse, dense, and `mean`-/`sum`-pooled sequences) | Required |
+| `region_num` | `int` | Number of piecewise linear regions $$m$$ (`region_num=1` reduces to standard logistic regression) | `4` |
+
+**Paper:** Gai, Kun, et al. *"Learning Piece-wise Linear Models from Large Scale Data for Ad Click Prediction."* arXiv:1704.05194 (2017).
+
+---
+
 ## 2. Ranking models for user behavior sequences [#_2-ranking-models-for-user-behavior-sequences]
 
 Mean pooling assigns equal weight to every item in a chronological click or purchase history. Compressing the history into a fixed vector can conceal the interests most relevant to the current impression. The following models learn interactions between **the history and the candidate item**.
 
-### 10. DIN [#_10-din]
+### 16. DIN [#_16-din]
 
 **DIN (Deep Interest Network)** introduces a local **activation unit**, also known as **target attention**. For each behavior vector $$h_t$$ and candidate vector $$v_a$$, a small attention network scores $$[v_a, h_t, v_a - h_t, v_a \odot h_t]$$. The weighted sum over history gives a user interest vector specific to the candidate. The top MLP uses the adaptive **Dice** activation.
 
@@ -430,7 +599,7 @@ model = DIN(
 
 ---
 
-### 11. DIEN [#_11-dien]
+### 17. DIEN [#_17-dien]
 
 DIN treats behavior history as an unordered set. **DIEN (Deep Interest Evolution Network)** models the temporal evolution of user interests in two stages.
 1. **Interest extractor layer.** A `GRU` encodes the behavior sequence one step at a time. The actual next click $$e^+_{t+1}$$ and a sampled negative item $$e^-_{t+1}$$ supply an **auxiliary loss** that directly supervises the hidden representation $$h_t$$ at each step:
@@ -485,7 +654,7 @@ trainer = CTRTrainer(model, loss_mode=False, device="cpu")
 
 ---
 
-### 12. BST [#_12-bst]
+### 18. BST [#_18-bst]
 
 **BST (Behavior Sequence Transformer)** appends the candidate to the history to create a sequence of length `T + 1`. It adds learned positional encodings and applies stacked `TransformerEncoder` layers with `LeakyReLU` in the feedforward layers. It takes the contextual representation at the last (target) position, concatenates it with the original candidate vector and user profile, and passes them to an MLP to predict a probability.
 
@@ -547,11 +716,12 @@ The `examples/ranking/` directory provides training scripts for standard dataset
 ```bash
 cd examples/ranking
 
-# Feature interaction models: widedeep / deepfm / dcn / dcn_v2 / edcn / fibinet / autoint / deepffm / fat_deepffm
+# Feature interaction models: widedeep / fnn / pnn / deepfm / nfm / xdeepfm / mlr / dcn / dcn_v2 / edcn / fibinet / autoint / deepffm / fat_deepffm
 uv run python run_criteo.py --model_name deepfm --epoch 2 --device cpu
 
-# Behavior sequence ranking models (DIN and DIEN)
+# Behavior sequence and collaborative filtering models (DIN, NCF, and DIEN)
 uv run python run_amazon_electronics.py --epoch 2 --device cpu
+uv run python run_amazon_electronics.py --model_name ncf --epoch 2 --device cpu
 uv run python run_dien.py --epoch 2 --device cpu
 ```
 
