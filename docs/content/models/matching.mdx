@@ -187,13 +187,13 @@ model = YoutubeSBC(
 
 ### 5. FM [#_5-fm]
 
-**Two-tower FM (DeepMatch retrieval variant)** omits hidden MLP layers. Each tower sums its categorical embeddings (and mean- or sum-pooled sequence embeddings) and applies **L2 normalization**, capturing cross-tower inner products through temperature-scaled cosine similarity:
+**Two-tower FM (DeepMatch retrieval variant)** omits hidden MLP layers. Each tower sums its categorical embeddings (and mean- or sum-pooled sequence embeddings) and applies **L2 normalization**, capturing cross-tower inner products through cosine similarity:
 
 $$
-\hat{y} = \sigma\left(\frac{\langle \text{L2Norm}(\sum_{a \in U} v_a),\; \text{L2Norm}(\sum_{b \in I} v_b) \rangle}{\tau}\right)
+\hat{y} = \sigma\left(\left\langle \text{L2Norm}\left(\sum_{a \in U} v_a\right),\; \text{L2Norm}\left(\sum_{b \in I} v_b\right) \right\rangle\right)
 $$
 
-Both pointwise training and `in_batch_neg=True` divide cosine similarity by `temperature` (default `0.05`). Every feature across both towers must be a `SparseFeature` or a `mean`-/`sum`-pooled `SequenceFeature` sharing the same `embed_dim`.
+Like `DSSM`, the pointwise forward pass outputs $$\sigma(\langle u, v \rangle)$$ without temperature division, while `MatchTrainer(..., in_batch_neg=True)` divides the batch cosine similarity matrix by `temperature` (default `0.05`) before cross-entropy. Every feature across both towers must be a `SparseFeature` or a `mean`-/`sum`-pooled `SequenceFeature` sharing the same `embed_dim`.
 
 ```python
 from torch_rechub.basic.features import SequenceFeature, SparseFeature
@@ -220,7 +220,7 @@ model = FM(
 | :--- | :--- | :--- | :--- |
 | `user_features` | `list[Feature]` | User `SparseFeature` and `mean`-/`sum`-pooled `SequenceFeature` fields | Required |
 | `item_features` | `list[Feature]` | Item fields sharing the same `embed_dim` as `user_features` | Required |
-| `temperature` | `float` | Positive temperature divisor for pointwise and in-batch cosine logits | `0.05` |
+| `temperature` | `float` | Similarity temperature for cross-entropy training with in-batch negatives. Must be `> 0`. | `0.05` |
 
 **Paper & reference:** Rendle, Steffen. *"Factorization Machines."* ICDM 2010 (following the two-tower retrieval formulation in DeepMatch `FM`).
 

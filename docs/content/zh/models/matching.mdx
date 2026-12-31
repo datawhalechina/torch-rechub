@@ -187,13 +187,13 @@ model = YoutubeSBC(
 
 ### 5. FM [#_5-fm]
 
-**双塔 FM（DeepMatch 召回变体）** 不设置全连接隐藏层，而是在用户塔和物品塔内部分别将各离散字段（及均值/求和池化后的历史序列）的 Embedding 直接求和并执行 **L2 归一化**，通过温度缩放后的余弦相似度刻画用户侧字段集合与物品侧字段集合的二阶跨塔内积交互：
+**双塔 FM（DeepMatch 召回变体）** 不设置全连接隐藏层，而是在用户塔和物品塔内部分别将各离散字段（及均值/求和池化后的历史序列）的 Embedding 直接求和并执行 **L2 归一化**，通过单位向量余弦相似度刻画用户侧字段集合与物品侧字段集合的二阶跨塔内积交互：
 
 $$
-\hat{y} = \sigma\left(\frac{\langle \text{L2Norm}(\sum_{a \in U} v_a),\; \text{L2Norm}(\sum_{b \in I} v_b) \rangle}{\tau}\right)
+\hat{y} = \sigma\left(\left\langle \text{L2Norm}\left(\sum_{a \in U} v_a\right),\; \text{L2Norm}\left(\sum_{b \in I} v_b\right) \right\rangle\right)
 $$
 
-Point-wise 训练与 `in_batch_neg=True` 批内对比训练均使用 `temperature`（默认 `0.05`）放大单位向量余弦得分。两侧所有输入特征须为相同 `embed_dim` 的 `SparseFeature` 或 `pooling in ("mean", "sum")` 的 `SequenceFeature`。
+与 `DSSM` 一致，默认 Point-wise 前向直接输出 $$\sigma(\langle u, v \rangle)$$ 而不做温度缩放；开启 `MatchTrainer(..., in_batch_neg=True)` 批内对比训练时，全批余弦相似度矩阵会除以 `temperature`（默认 `0.05`）再送入交叉熵损失。两侧所有输入特征须为相同 `embed_dim` 的 `SparseFeature` 或 `pooling in ("mean", "sum")` 的 `SequenceFeature`。
 
 ```python
 from torch_rechub.basic.features import SequenceFeature, SparseFeature
@@ -220,7 +220,7 @@ model = FM(
 | :--- | :--- | :--- | :--- |
 | `user_features` | `list[Feature]` | 用户侧 `SparseFeature` 或 `mean`/`sum` 池化 `SequenceFeature` 列表 | 必填 |
 | `item_features` | `list[Feature]` | 物品侧特征列表，所有特征 `embed_dim` 须与 `user_features` 一致 | 必填 |
-| `temperature` | `float` | Point-wise 与批内负采样共用的余弦相似度温度除数（需 `> 0`） | `0.05` |
+| `temperature` | `float` | 批内负采样交叉熵训练时的余弦相似度温度缩放系数（需 `> 0`） | `0.05` |
 
 **论文与参考实现**：Rendle, Steffen. *"Factorization Machines."* ICDM 2010（双塔召回结构对齐 DeepMatch `FM`）。
 

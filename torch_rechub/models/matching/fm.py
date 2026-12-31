@@ -17,12 +17,14 @@ class FM(nn.Module):
     """Two-tower FM model for retrieval (DeepMatch variant).
 
     Each tower sums its field embeddings and applies L2 normalization, scoring
-    user-item pairs by temperature-scaled cosine similarity.
+    user-item pairs by cosine similarity.
 
     Args:
         user_features (list[Feature Class]): training by the user tower module.
         item_features (list[Feature Class]): training by the item tower module.
-        temperature (float): temperature factor for cosine similarity logits, default to 0.05.
+        temperature (float): positive temperature for MatchTrainer's full-batch
+            in-batch cross entropy, default to 0.05. The point-wise forward path
+            returns sigmoid(cosine_similarity) without temperature scaling.
     """
 
     def __init__(self, user_features, item_features, temperature=0.05):
@@ -55,9 +57,9 @@ class FM(nn.Module):
         if self.mode == "in_batch":
             return user_embedding, item_embedding
 
-        # Cosine similarity scaled by temperature
+        # Cosine similarity
         y = torch.mul(user_embedding, item_embedding).sum(dim=1)
-        return torch.sigmoid(y / self.temperature)
+        return torch.sigmoid(y)
 
     def user_tower(self, x):
         if self.mode == "item":

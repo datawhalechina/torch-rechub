@@ -125,12 +125,15 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     assert user_embedding.shape[1] == item_embedding.shape[1]
 
 
-def test_fm_inbatch(matching_data, tmp_path):
-    """FM retrieval also trains end-to-end with in_batch_neg."""
-    data = matching_data[0]
+def test_fm_inbatch(tmp_path):
+    """FM retrieval trains end-to-end on positive-only pairs with in_batch_neg."""
+    data = create_data_for_mode(n_users=8, n_items=32, n_samples=96, mode=0, neg_ratio=0)
     user_features = [SparseFeature("user_id", data["user_features"][0].vocab_size, 16), SequenceFeature("hist_item_id", data["item_features"][0].vocab_size, 16, pooling="mean", shared_with="item_id")]
     item_features = [SparseFeature("item_id", data["item_features"][0].vocab_size, 16)]
-    model = mt.FM(user_features, item_features)
+    model = mt.FM(user_features, item_features, temperature=0.02)
+    batch_x, _ = next(iter(data["train_dl"]))
+    expected_pointwise = torch.sigmoid((model.user_tower(batch_x) * model.item_tower(batch_x)).sum(dim=1))
+    torch.testing.assert_close(model(batch_x), expected_pointwise)
     before = {k: v.clone() for k, v in model.state_dict().items()}
     trainer = MatchTrainer(model, mode=0, in_batch_neg=True, n_epoch=1, device="cpu", model_path=str(tmp_path))
     trainer.fit(data["train_dl"])
