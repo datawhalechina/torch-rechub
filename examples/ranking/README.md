@@ -11,13 +11,18 @@ python run_criteo.py --model_name widedeep
 python run_criteo.py --model_name deepfm
 ```
 
+同一份 Criteo 数据也可训练 `nfm`、`xdeepfm`、`pnn`（内积版）、`fnn` 和 `mlr`，替换 `--model_name` 即可。FNN 示例默认随机初始化。如果已有 FM 权重，可用 `Pretrained(weights, freeze=False)` 初始化对应稀疏特征的 embedding。
+
 ## Amazon-Electronics
 
 这里使用 2014 年版 Amazon 评论数据。Electronics 部分约有 19 万名用户和 6 万件商品。预处理把评论记录和商品类目合并成 `user_id`、`item_id`、`cate_id`、`time` 四列，DIN 示例据此生成用户的浏览历史和当前要打分的商品。仓库中的样本位于 `data/amazon-electronics/amazon_electronics_sample.csv`。[预处理脚本](./data/amazon-electronics/preprocess_amazon_electronics.py) · [原始数据](http://jmcauley.ucsd.edu/data/amazon/index_2014.html) · [完整 CSV](https://aistudio.baidu.com/dataset/detail/355993)
 
 ```shell
 python run_amazon_electronics.py
+python run_amazon_electronics.py --model_name ncf
 ```
+
+NCF 使用用户 ID 和候选商品 ID 逐对打分，与 DIN 使用相同的正负样本和验证集。
 
 ## Amazon-Beauty
 

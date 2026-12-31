@@ -16,6 +16,8 @@ uv run python data/ml-1m/preprocess_ml.py
 uv run --extra annoy python run_ml_dssm.py --dataset_path data/ml-1m/ml-1m.csv --device cpu
 ```
 
+用仓库自带的 MovieLens 样本训练召回 FM，可在同一目录执行 `uv run --extra annoy python run_ml_dssm.py --model_name fm`。追加 `--in_batch_neg` 可切换为批内负采样。
+
 下表是项目此前用完整 MovieLens 1M 和示例参数得到的记录。每个用户留出一部电影，所以 Hit@100 与 Recall@100 数值相同。
 
 | Model\Metrics | Hit@100 | Recall@100 | Precision@100 |

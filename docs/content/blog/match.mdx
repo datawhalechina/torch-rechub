@@ -16,7 +16,7 @@ The same interaction log can supply three forms of supervision. In `MatchTrainer
 
 | `mode` | Objective | One training example | Loss | Example models |
 | :---: | :--- | :--- | :--- | :--- |
-| `0` | **Pointwise** binary classification | `(user, item, label ∈ {0, 1})` | Binary cross-entropy `BCELoss`; enabling `in_batch_neg=True` switches to full-batch cross-entropy. | `DSSM` |
+| `0` | **Pointwise** binary classification | `(user, item, label ∈ {0, 1})` | Binary cross-entropy `BCELoss`; enabling `in_batch_neg=True` switches to full-batch cross-entropy. | `DSSM`, `FM` |
 | `1` | **Pairwise** ranking | `(user, pos_item, neg_item)` | Bayesian personalized ranking loss `BPRLoss` | `FaceBookDSSM`, `SASRec` (positive and negative sequences) |
 | `2` | **Listwise** classification over candidates | `(user, pos_item, [neg_1, ..., neg_K])`, with the target at index `0` | Multiclass cross-entropy `CrossEntropyLoss` | `YoutubeDNN`, `MIND`, `ComiRec`, `GRU4Rec`, `SINE` |
 

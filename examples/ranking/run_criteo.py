@@ -7,7 +7,7 @@ from sklearn.preprocessing import LabelEncoder, MinMaxScaler
 from tqdm import tqdm
 
 from torch_rechub.basic.features import DenseFeature, SparseFeature
-from torch_rechub.models.ranking import DCN, EDCN, AutoInt, DCNv2, DeepFFM, DeepFM, FatDeepFFM, FiBiNet, WideDeep
+from torch_rechub.models.ranking import DCN, EDCN, FNN, MLR, NFM, PNN, AutoInt, DCNv2, DeepFFM, DeepFM, FatDeepFFM, FiBiNet, WideDeep, xDeepFM
 from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator
 
@@ -66,6 +66,16 @@ def main(dataset_path, model_name, epoch, learning_rate, batch_size, weight_deca
         model = WideDeep(wide_features=dense_feas, deep_features=sparse_feas, mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"})
     elif model_name == "deepfm":
         model = DeepFM(deep_features=dense_feas, fm_features=sparse_feas, mlp_params={"dims": [256, 128], "dropout": 0.2, "activation": "relu"})
+    elif model_name == "nfm":
+        model = NFM(sparse_features=sparse_feas, dense_features=dense_feas, mlp_params={"dims": [128, 64]})
+    elif model_name == "xdeepfm":
+        model = xDeepFM(sparse_features=sparse_feas, dense_features=dense_feas, mlp_params={"dims": [128, 64]}, cin_size=[16, 16])
+    elif model_name == "pnn":
+        model = PNN(sparse_features=sparse_feas, dense_features=dense_feas, mlp_params={"dims": [128, 64]})
+    elif model_name == "fnn":
+        model = FNN(features=dense_feas + sparse_feas, mlp_params={"dims": [128, 64]})
+    elif model_name == "mlr":
+        model = MLR(features=dense_feas + sparse_feas, region_num=4)
     elif model_name == "dcn":
         model = DCN(features=dense_feas + sparse_feas, n_cross_layers=3, mlp_params={"dims": [256, 128]})
     elif model_name == "dcn_v2":

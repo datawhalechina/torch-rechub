@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from torch_rechub.basic.features import DenseFeature, SequenceFeature, SparseFeature
+from torch_rechub.basic.initializers import Pretrained
 from torch_rechub.models import ranking
 from torch_rechub.trainers import CTRTrainer
 from torch_rechub.utils.data import DataGenerator
@@ -26,6 +27,14 @@ def test_ranking_e2e(model_name, tmp_path):
         params.update(wide_features=dense, deep_features=sparse)
     elif model_name == "DeepFM":
         params.update(deep_features=dense, fm_features=sparse)
+    elif model_name in ("NFM", "xDeepFM", "PNN"):
+        params.update(sparse_features=sparse, dense_features=dense)
+    elif model_name == "FNN":
+        params.update(features=features)
+    elif model_name == "MLR":
+        params = dict(features=features)
+    elif model_name == "NCF":
+        params.update(user_features=[sparse[0]], item_features=[sparse[1]])
     elif model_name in ("DCN", "DCNv2", "EDCN"):
         params.update(features=features, n_cross_layers=2)
     elif model_name == "AFM":
@@ -61,6 +70,9 @@ def test_ranking_e2e(model_name, tmp_path):
 
     train, val, test = DataGenerator(subset(0, 32), labels[:32]).generate_dataloader(x_val=subset(32, 48), y_val=labels[32:48], x_test=subset(48, 64), y_test=labels[48:], batch_size=8)
     model = getattr(ranking, model_name)(**params)
+    if model_name == "NCF":
+        for feature in sparse:
+            assert model.gmf_embedding.embed_dict[feature.name].weight is not model.mlp_embedding.embed_dict[feature.name].weight
     initial = {name: value.clone() for name, value in model.named_parameters()}
     trainer = CTRTrainer(model, n_epoch=1, device="cpu", model_path=str(tmp_path), loss_mode=model_name != "DIEN")
     trainer.fit(train, val)
@@ -126,3 +138,28 @@ def test_din_context_features(context, tmp_path):
         model.load_state_dict(torch.load(tmp_path / "model.pth", weights_only=True))
         torch.testing.assert_close(model(x), expected)
         assert model({name: values[:1] for name, values in x.items()}).shape == (1,)
+
+
+def test_new_ranking_models_variants():
+    """Verify paper-specific branches for FNN, NCF, xDeepFM, NFM, and MLR."""
+    torch.manual_seed(2026)
+    s_pair = [SparseFeature("s1", 10, 4), SparseFeature("s2", 10, 4)]
+    x_pair = {"s1": torch.tensor([1, 2]), "s2": torch.tensor([3, 4])}
+
+    # FNN: Pretrained FM weights + default tanh hidden activation + mixed embed_dim
+    fnn = ranking.FNN([SparseFeature("s1", 10, 4, initializer=Pretrained(torch.full((10, 4), 0.25), freeze=False)), SparseFeature("s2", 10, 8), DenseFeature("d1")], mlp_params={"dims": [8]})
+    assert any(isinstance(m, torch.nn.Tanh) for m in fnn.mlp.modules())
+    assert fnn({"s1": torch.tensor([1, 2]), "s2": torch.tensor([3, 4]), "d1": torch.tensor([0.1, 0.2])}).shape == (2,)
+
+    # NCF: separate GMF/MLP embedding tables without mutating shared Feature definitions
+    u_feat, i_feat = SparseFeature("u", 12, 8), SparseFeature("i", 12, 8)
+    ncf = ranking.NCF([u_feat], [i_feat], mlp_params={"dims": [8]})
+    assert not hasattr(u_feat, "embed") and ncf.gmf_embedding.embed_dict["u"].weight is not ncf.mlp_embedding.embed_dict["u"].weight
+
+    # xDeepFM odd CIN channels & NFM Bi-Interaction BatchNorm & MLR float32 saturation safety
+    assert ranking.xDeepFM(s_pair, [], mlp_params={"dims": [8]}, cin_size=(15, 9))(x_pair).shape == (2,)
+    assert isinstance(ranking.NFM(s_pair, [], mlp_params={"dims": [8]}).bi_bn, torch.nn.BatchNorm1d)
+    mlr = ranking.MLR([DenseFeature("d1")], region_num=4)
+    with torch.no_grad():
+        mlr.expert.bias.fill_(100.0)
+    assert torch.isfinite(torch.nn.BCELoss()(mlr({"d1": torch.randn(64)}), torch.ones(64)))

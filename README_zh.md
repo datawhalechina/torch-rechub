@@ -92,8 +92,8 @@ uv run python run_criteo.py --model_name deepfm --epoch 1 --batch_size 8 --devic
 
 ## 💡 已实现的模型
 
-* **召回**　DSSM、FaceBookDSSM、YouTubeDNN、YouTubeSBC、MIND、SINE、ComiRec（DR / SA）、GRU4Rec、SASRec、NARM、STAMP。
-* **排序**　Wide & Deep、DeepFM、DCN、DCNv2、EDCN、AFM、AutoInt、FiBiNET、DeepFFM、FAT-DeepFFM、DIN、DIEN、BST。
+* **召回**　DSSM、FM、FaceBookDSSM、YouTubeDNN、YouTubeSBC、MIND、SINE、ComiRec（DR / SA）、GRU4Rec、SASRec、NARM、STAMP。
+* **排序**　Wide & Deep、FNN、PNN、DeepFM、NFM、xDeepFM、DCN、DCNv2、EDCN、AFM、AutoInt、FiBiNET、DeepFFM、FAT-DeepFFM、NCF、MLR、DIN、DIEN、BST。
 * **多任务学习**　SharedBottom、ESMM、MMoE、PLE、AITM。
 * **序列与生成式推荐**　HSTU、HLLM、TIGER，以及用于构建语义 ID 的 RQ-VAE。
 

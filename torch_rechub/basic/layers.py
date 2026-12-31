@@ -173,6 +173,38 @@ class LR(nn.Module):
             return self.fc(x)
 
 
+class FeatureLinear(nn.Module):
+    """First-order linear layer with independent weights for categorical IDs and dense values."""
+
+    def __init__(self, features, output_dim=1):
+        super().__init__()
+        if not features:
+            raise ValueError("FeatureLinear requires at least one feature.")
+        self.dense_features = [fea for fea in features if isinstance(fea, DenseFeature)]
+        self.sparse_features = []
+        # Build separate ID tables so a linear coefficient is independent of the deep embedding.
+        for fea in features:
+            if isinstance(fea, SequenceFeature):
+                if fea.pooling == "concat":
+                    raise ValueError("FeatureLinear only supports mean- or sum-pooled SequenceFeature.")
+                self.sparse_features.append(SequenceFeature(fea.name, fea.vocab_size, embed_dim=output_dim, pooling=fea.pooling, shared_with=fea.shared_with, padding_idx=fea.padding_idx))
+            elif isinstance(fea, SparseFeature):
+                self.sparse_features.append(SparseFeature(fea.name, fea.vocab_size, embed_dim=output_dim, shared_with=fea.shared_with, padding_idx=fea.padding_idx))
+        self.embedding = EmbeddingLayer(self.sparse_features)
+        if self.dense_features:
+            self.dense_linear = nn.Linear(sum([fea.embed_dim for fea in self.dense_features]), output_dim, bias=False)
+        self.bias = nn.Parameter(torch.zeros(output_dim))
+
+    def forward(self, x):
+        logit = self.bias
+        if self.sparse_features:
+            logit = logit + self.embedding(x, self.sparse_features).sum(dim=1)
+        if self.dense_features:
+            dense_x = self.embedding(x, self.dense_features, squeeze_dim=True)
+            logit = logit + self.dense_linear(dense_x)
+        return logit
+
+
 class ConcatPooling(nn.Module):
     """Keep original sequence embedding shape.
 
@@ -335,9 +367,11 @@ class CIN(nn.Module):
             cross_layer_size = cin_size[i]
             self.conv_layers.append(torch.nn.Conv1d(input_dim * prev_dim, cross_layer_size, 1, stride=1, dilation=1, bias=True))
             if self.split_half and i != self.num_layers - 1:
-                cross_layer_size //= 2
-            prev_dim = cross_layer_size
-            fc_input_dim += prev_dim
+                fc_input_dim += cross_layer_size // 2
+                prev_dim = cross_layer_size - cross_layer_size // 2
+            else:
+                fc_input_dim += cross_layer_size
+                prev_dim = cross_layer_size
         self.fc = torch.nn.Linear(fc_input_dim, 1)
 
     def forward(self, x):
@@ -349,7 +383,7 @@ class CIN(nn.Module):
             x = x.view(batch_size, f0_dim * fin_dim, embed_dim)
             x = F.relu(self.conv_layers[i](x))
             if self.split_half and i != self.num_layers - 1:
-                x, h = torch.split(x, x.shape[1] // 2, dim=1)
+                x, h = torch.split(x, [x.shape[1] // 2, x.shape[1] - x.shape[1] // 2], dim=1)
             else:
                 h = x
             xs.append(x)

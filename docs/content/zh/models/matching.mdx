@@ -15,11 +15,12 @@ sidebar: {"label": "召回模型"}
 
 ## 召回模型全景与选型速查
 
-Torch-RecHub 内置 12 种召回模型，均由 `MatchTrainer` 驱动训练，并支持通过 `model.mode = "user" | "item"` 分别提取单侧表征向量：
+Torch-RecHub 内置 13 种召回模型，均由 `MatchTrainer` 驱动训练，并支持通过 `model.mode = "user" | "item"` 分别提取单侧表征向量：
 
 | 模型类 | 技术分类 | `MatchTrainer` 默认 `mode` | 用户表征形态 | 核心机制与适用场景 |
 | :--- | :--- | :---: | :--- | :--- |
 | `DSSM` | 经典双塔 | `0`（Point-wise，亦支持 `in_batch_neg`） | 单向量 `(B, D)` | 两侧独立 MLP + L2 归一化余弦匹配，通用双塔基线 |
+| `FM` | 轻量双塔 | `0`（Point-wise，亦支持 `in_batch_neg`） | 单向量 `(B, D)` | 双塔各自对字段 Embedding 求和并 L2 归一化，无 MLP 层，适合高吞吐轻量基线 |
 | `FaceBookDSSM` | 双塔成对排序 | `1`（Pair-wise BPR） | 单向量 `(B, D)` | 同一样本输入一正一负物品共用物品塔，最大化正负得分差 |
 | `YoutubeDNN` | 深度序列双塔 | `2`（List-wise Softmax） | 单向量 `(B, D)` | 历史序列池化拼接画像经 MLP 投影，与物品 Embedding 做温度缩放点积 |
 | `YoutubeSBC` | 采样偏差校正双塔 | `2`（批内采样纠偏） | 单向量 `(B, D)` | 在批内负采样余弦得分上减去 $$\ln p_j$$ 校正热门物品过采样偏差 |
@@ -184,13 +185,54 @@ model = YoutubeSBC(
 
 ---
 
+### 5. FM [#_5-fm]
+
+**双塔 FM（DeepMatch 召回变体）** 不设置全连接隐藏层，而是在用户塔和物品塔内部分别将各离散字段（及均值/求和池化后的历史序列）的 Embedding 直接求和并执行 **L2 归一化**，通过单位向量余弦相似度刻画用户侧字段集合与物品侧字段集合的二阶跨塔内积交互：
+
+$$
+\hat{y} = \sigma\left(\left\langle \text{L2Norm}\left(\sum_{a \in U} v_a\right),\; \text{L2Norm}\left(\sum_{b \in I} v_b\right) \right\rangle\right)
+$$
+
+与 `DSSM` 一致，默认 Point-wise 前向直接输出 $$\sigma(\langle u, v \rangle)$$ 而不做温度缩放；开启 `MatchTrainer(..., in_batch_neg=True)` 批内对比训练时，全批余弦相似度矩阵会除以 `temperature`（默认 `0.05`）再送入交叉熵损失。两侧所有输入特征须为相同 `embed_dim` 的 `SparseFeature` 或 `pooling in ("mean", "sum")` 的 `SequenceFeature`。
+
+```python
+from torch_rechub.basic.features import SequenceFeature, SparseFeature
+from torch_rechub.models.matching import FM
+
+user_features = [
+    SparseFeature("user_id", vocab_size=10000, embed_dim=32),
+    SequenceFeature("hist_item_id", vocab_size=100000, embed_dim=32,
+                    pooling="mean", shared_with="item_id", padding_idx=0),
+]
+item_features = [
+    SparseFeature("item_id", vocab_size=100000, embed_dim=32, padding_idx=0),
+    SparseFeature("category", vocab_size=1000, embed_dim=32, padding_idx=0),
+]
+
+model = FM(
+    user_features=user_features,
+    item_features=item_features,
+    temperature=0.05,
+)
+```
+
+| 参数 | 类型 | 说明 | 默认值 |
+| :--- | :--- | :--- | :--- |
+| `user_features` | `list[Feature]` | 用户侧 `SparseFeature` 或 `mean`/`sum` 池化 `SequenceFeature` 列表 | 必填 |
+| `item_features` | `list[Feature]` | 物品侧特征列表，所有特征 `embed_dim` 须与 `user_features` 一致 | 必填 |
+| `temperature` | `float` | 批内负采样交叉熵训练时的余弦相似度温度缩放系数（需 `> 0`） | `0.05` |
+
+**论文与参考实现**：Rendle, Steffen. *"Factorization Machines."* ICDM 2010（双塔召回结构对齐 DeepMatch `FM`）。
+
+---
+
 ## 二、多兴趣动态路由召回模型 [#二、多兴趣动态路由召回模型]
 
 单一用户向量难以同时表征跨度较大的多元兴趣。`MIND`、`ComiRecDR` 与 `ComiRecSA` 在用户塔输出形状为 **`(batch_size, interest_num, embed_dim)`** 的 $$K$$ 个正交/差异化兴趣向量：
 - **训练阶段**：利用标签感知注意力（Label-aware Hard Selection）自动选出与当前目标正样本内积最大的一个兴趣胶囊参与损失更新；
 - **在线检索阶段**：分别用 $$K$$ 个兴趣向量查询物品 ANN 索引，再按相似度归并去重得到多样化候选集。
 
-### 5. MIND [#_5-mind]
+### 6. MIND [#_6-mind]
 
 **MIND** 引入胶囊网络（**Dynamic Routing Capsule Network**）将历史行为序列聚类为 `interest_num` 个高层兴趣胶囊，并支持开启论文提出的动态胶囊数量启发式规则 $$K'_u = \max(1, \min(K, \lfloor \log_2 |I_u| \rfloor))$$，避免行为稀疏的新用户产生冗余噪声胶囊。
 
@@ -224,7 +266,7 @@ model = MIND(
 
 ---
 
-### 6. ComiRecDR 与 ComiRecSA [#_6-comirecdr-与-comirecsa]
+### 7. ComiRecDR 与 ComiRecSA [#_7-comirecdr-与-comirecsa]
 
 **ComiRec** 框架提供了两种多兴趣抽取器实现：
 - **`ComiRecDR`**：采用双线性映射的动态路由胶囊网络聚类多兴趣；
@@ -264,7 +306,7 @@ sa_model = ComirecSA(
 
 ---
 
-### 7. SINE [#_7-sine]
+### 8. SINE [#_8-sine]
 
 **SINE（Sparse Interest Network）** 维护一个全站共享的宏观概念原型池（大小 `num_concept`），针对每个用户的行为序列稀疏激活 Top-`num_intention` 个概念原型，再通过意图注意力分配机制聚合为单一融合用户向量 `(B, embedding_dim)`，兼顾多兴趣表达力与单向量 ANN 检索的高效性。
 
@@ -294,7 +336,7 @@ model = SINE(
 
 以下四个模型专注挖掘用户交互序列的**先后次序与长短期意图切换**，输出单向量用户表征 `(B, D)`：
 
-### 8. GRU4Rec [#_8-gru4rec]
+### 9. GRU4Rec [#_9-gru4rec]
 
 将 `pooling="concat"` 的历史物品序列输入 `GRU` 提取末步隐状态，与用户静态特征拼接后经 MLP 映射至物品 Embedding 维度，配合 `MatchTrainer(mode=2)` 训练：
 
@@ -315,7 +357,7 @@ model = GRU4Rec(
 
 ---
 
-### 9. NARM 与 10. STAMP [#_9-narm-与-10-stamp]
+### 10. NARM 与 11. STAMP [#_10-narm-与-11-stamp]
 
 `NARM` 与 `STAMP` 均为经典的纯会话推荐（Session-based Recommendation）模型，默认对全物品词表计算得分（训练标签直接为目标物品 ID），传入可选 `item_feature` 时亦支持双塔独立导出与批内负采样：
 
@@ -347,7 +389,7 @@ stamp_model = STAMP(
 
 ---
 
-### 11. SASRec [#_11-sasrec]
+### 12. SASRec [#_12-sasrec]
 
 **SASRec（Self-Attentive Sequential Recommendation）** 采用带可学习位置编码与因果下三角掩码（Causal Mask）的多层单向自注意力模块建模用户序列：
 - 逐位置训练时，`features` 按顺序传入历史、正样本、负样本三个 `SequenceFeature`，均使用 `pooling="concat"`。保留默认的 `item_feature=None`，用 `MatchTrainer(mode=1)` 对成对得分计算 BPR 损失。

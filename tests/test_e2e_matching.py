@@ -9,7 +9,7 @@ from torch_rechub.trainers import MatchTrainer
 from torch_rechub.utils.data import MatchDataGenerator, df_to_dict
 from torch_rechub.utils.match import gen_model_input, generate_seq_feature_match
 
-matching_models = [mt.DSSM, mt.FaceBookDSSM, mt.YoutubeDNN]
+matching_models = [mt.DSSM, mt.FaceBookDSSM, mt.YoutubeDNN, mt.FM]
 
 
 def create_data_for_mode(n_users, n_items, n_samples, mode, neg_ratio=3):
@@ -87,6 +87,20 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     # Handle different model architectures
     if model_name == "DSSM":
         params = {"user_features": user_features, "item_features": item_features, "user_params": {"dims": [32]}, "item_params": {"dims": [32]}}
+    elif model_name == "FM":
+        params = {
+            "user_features": [SparseFeature("user_id",
+                                            user_features[0].vocab_size,
+                                            16),
+                              SequenceFeature("hist_item_id",
+                                              item_features[0].vocab_size,
+                                              16,
+                                              pooling="mean",
+                                              shared_with="item_id")],
+            "item_features": [SparseFeature("item_id",
+                                            item_features[0].vocab_size,
+                                            16)],
+        }
     elif model_name == "YoutubeDNN":
         # YoutubeDNN needs neg_item_feature for list-wise training
         # Make sure user_tower output dimension matches item embedding dimension
@@ -109,3 +123,18 @@ def test_matching_e2e(model_class, matching_data, tmp_path):
     assert user_embedding.shape[0] > 0
     assert item_embedding.shape[0] > 0
     assert user_embedding.shape[1] == item_embedding.shape[1]
+
+
+def test_fm_inbatch(tmp_path):
+    """FM retrieval trains end-to-end on positive-only pairs with in_batch_neg."""
+    data = create_data_for_mode(n_users=8, n_items=32, n_samples=96, mode=0, neg_ratio=0)
+    user_features = [SparseFeature("user_id", data["user_features"][0].vocab_size, 16), SequenceFeature("hist_item_id", data["item_features"][0].vocab_size, 16, pooling="mean", shared_with="item_id")]
+    item_features = [SparseFeature("item_id", data["item_features"][0].vocab_size, 16)]
+    model = mt.FM(user_features, item_features, temperature=0.02)
+    batch_x, _ = next(iter(data["train_dl"]))
+    expected_pointwise = torch.sigmoid((model.user_tower(batch_x) * model.item_tower(batch_x)).sum(dim=1))
+    torch.testing.assert_close(model(batch_x), expected_pointwise)
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    trainer = MatchTrainer(model, mode=0, in_batch_neg=True, n_epoch=1, device="cpu", model_path=str(tmp_path))
+    trainer.fit(data["train_dl"])
+    assert any(not torch.equal(before[k], v) for k, v in model.state_dict().items())

@@ -47,6 +47,8 @@ def activation_layer(act_name):
             act_layer = nn.Softmax(dim=1)
         elif act_name.lower() == 'leakyrelu':
             act_layer = nn.LeakyReLU()
+        elif act_name.lower() == 'tanh':
+            act_layer = nn.Tanh()
     elif issubclass(act_name, nn.Module):
         act_layer = act_name()
     else:
