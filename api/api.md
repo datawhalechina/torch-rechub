@@ -216,13 +216,14 @@ Stores per-feature embedding tables in ``embed_dict``.
 - **Input**
   - `x` (`dict`): ``{feature_name: feature_value}``; sequence values shape ``(B, L)``,
     sparse/dense values shape ``(B,)``.
-  - `features` (`list`): Feature list for lookup.
-  - `squeeze_dim` (`bool, default False`): Whether to flatten embeddings.
+  - `features` (`list`): Feature list for lookup. Request sequences with ``pooling="concat"``
+    separately from sparse, pooled and dense features.
+  - `squeeze_dim` (`bool, default False`): Flatten each embedding before concatenating. This allows different
+    embedding widths and appends dense values after the embeddings.
 - **Output**
-  - Dense only: ``(B, num_dense)``.
-  - Sparse: ``(B, num_features, embed_dim)`` or flattened.
-  - Sequence: same as sparse or ``(B, num_seq, L, embed_dim)`` when ``pooling="concat"``.
-  - Mixed: flattened sparse plus dense when ``squeeze_dim=True``.
+  - Flattened: ``(B, total_dim)``, including dense-only inputs.
+  - Sparse and mean/sum pooled: ``(B, num_features, embed_dim)`` with a common width.
+  - Unpooled sequences: ``(B, num_seq, L, embed_dim)`` with a common length and width.
 
 ##### `EmbeddingLayer.forward` {#embeddinglayer-forward}
 
@@ -268,6 +269,18 @@ Input: ``(B, input_dim)``
 Output: ``(B, 1)``
 
 ##### `LR.forward` {#lr-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `FeatureLinear` {#featurelinear}
+
+First-order linear layer with independent weights for categorical IDs and dense values.
+
+##### `FeatureLinear.forward` {#featurelinear-forward}
 
 ```python
 forward(self, x)
@@ -2180,6 +2193,49 @@ item_tower(self, x)
 
 No docstring provided.
 
+#### `fm` {#fm-1}
+
+Module: `torch_rechub.models.matching.fm`
+
+##### `FM` {#fm-2}
+
+Two-tower FM model for retrieval (DeepMatch variant).
+
+Each tower sums its field embeddings and applies L2 normalization, scoring
+user-item pairs by cosine similarity.
+
+**Parameters**
+
+- `user_features` (`list[Feature Class]`): training by the user tower module.
+- `item_features` (`list[Feature Class]`): training by the item tower module.
+- `temperature` (`float`): positive temperature for MatchTrainer's full-batch
+  in-batch cross entropy, default to 0.05. The point-wise forward path
+  returns sigmoid(cosine_similarity) without temperature scaling.
+
+###### `FM.forward` {#fm-forward-1}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+###### `FM.user_tower` {#fm-user-tower}
+
+```python
+user_tower(self, x)
+```
+
+No docstring provided.
+
+###### `FM.item_tower` {#fm-item-tower}
+
+```python
+item_tower(self, x)
+```
+
+No docstring provided.
+
 #### `gru4rec` {#gru4rec}
 
 Module: `torch_rechub.models.matching.gru4rec`
@@ -3150,6 +3206,117 @@ forward(self, x)
 
 No docstring provided.
 
+#### `fnn` {#fnn}
+
+Module: `torch_rechub.models.ranking.fnn`
+
+##### `FNN` {#fnn-1}
+
+Factorization-machine supported Neural Network.
+
+**Parameters**
+
+- `features` (`list[Feature Class]`): input features fed through the embedding layer into the MLP.
+  To warm-start from a trained FM, pass `Pretrained(..., freeze=False)` on sparse features.
+- `mlp_params` (`dict`): the params of the MLP module, keys include:`{"dims":list, "activation":str, "dropout":float, "output_layer":bool`}.
+  `activation` defaults to `"tanh"` following the original paper.
+
+###### `FNN.forward` {#fnn-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `mlr` {#mlr}
+
+Module: `torch_rechub.models.ranking.mlr`
+
+##### `MLR` {#mlr-1}
+
+Mixed Logistic Regression Model (LS-PLM).
+
+**Parameters**
+
+- `features` (`list[Feature Class]`): training by the region gate and linear experts.
+- `region_num` (`int`): number of piece-wise linear regions, default to 4.
+
+###### `MLR.forward` {#mlr-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `ncf` {#ncf}
+
+Module: `torch_rechub.models.ranking.ncf`
+
+##### `NCF` {#ncf-1}
+
+Neural Collaborative Filtering (NeuMF) Model.
+
+**Parameters**
+
+- `user_features` (`list[Feature Class]`): user-side features, typically `user_id`.
+- `item_features` (`list[Feature Class]`): item-side features, typically `item_id` (same total embed_dim as `user_features`).
+- `mlp_params` (`dict`): the params of the MLP tower, keys include:`{"dims":list, "activation":str, "dropout":float`}.
+
+###### `NCF.forward` {#ncf-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `nfm` {#nfm}
+
+Module: `torch_rechub.models.ranking.nfm`
+
+##### `NFM` {#nfm-1}
+
+Neural Factorization Machine Model.
+
+**Parameters**
+
+- `sparse_features` (`list[Feature Class]`): categorical features with the same `embed_dim` (at least 2 fields).
+- `dense_features` (`list[Feature Class]`): numeric `DenseFeature` fields (pass `[]` for sparse-only inputs).
+- `mlp_params` (`dict`): the params of the last MLP module, keys include:`{"dims":list, "activation":str, "dropout":float, "output_layer":bool`}.
+- `bi_dropout` (`float`): dropout rate after the Bi-Interaction pooling layer, default to 0.0.
+
+###### `NFM.forward` {#nfm-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `pnn` {#pnn}
+
+Module: `torch_rechub.models.ranking.pnn`
+
+##### `PNN` {#pnn-1}
+
+Inner-product based Neural Network (IPNN) Model.
+
+**Parameters**
+
+- `sparse_features` (`list[Feature Class]`): categorical features with the same `embed_dim` (at least 2 fields).
+- `dense_features` (`list[Feature Class]`): numeric `DenseFeature` fields (pass `[]` for sparse-only inputs).
+- `mlp_params` (`dict`): the params of the last MLP module, keys include:`{"dims":list, "activation":str, "dropout":float, "output_layer":bool`}.
+
+###### `PNN.forward` {#pnn-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
 #### `widedeep` {#widedeep}
 
 Module: `torch_rechub.models.ranking.widedeep`
@@ -3165,6 +3332,30 @@ Wide & Deep Learning model.
 - `mlp_params` (`dict`): the params of the last MLP module, keys include:`{"dims":list, "activation":str, "dropout":float, "output_layer":bool`}
 
 ###### `WideDeep.forward` {#widedeep-forward}
+
+```python
+forward(self, x)
+```
+
+No docstring provided.
+
+#### `xdeepfm` {#xdeepfm}
+
+Module: `torch_rechub.models.ranking.xdeepfm`
+
+##### `xDeepFM` {#xdeepfm-1}
+
+eXtreme Deep Factorization Machine Model.
+
+**Parameters**
+
+- `sparse_features` (`list[Feature Class]`): categorical features with the same `embed_dim`.
+- `dense_features` (`list[Feature Class]`): numeric `DenseFeature` fields (pass `[]` for sparse-only inputs).
+- `mlp_params` (`dict`): the params of the last MLP module, keys include:`{"dims":list, "activation":str, "dropout":float, "output_layer":bool`}.
+- `cin_size` (`list or tuple`): output channel widths for CIN layers, default to `(16, 16)`.
+- `split_half` (`bool`): whether to split non-final CIN channels in half, default to `True`.
+
+###### `xDeepFM.forward` {#xdeepfm-forward}
 
 ```python
 forward(self, x)

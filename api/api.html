@@ -149,16 +149,17 @@ First dimension is being passed to Embedding as <code>num_embeddings</code>, sec
 <ul>
 <li><code>x</code> (<code>dict</code>): <code>{feature_name: feature_value}</code>; sequence values shape <code>(B, L)</code>,
 sparse/dense values shape <code>(B,)</code>.</li>
-<li><code>features</code> (<code>list</code>): Feature list for lookup.</li>
-<li><code>squeeze_dim</code> (<code>bool, default False</code>): Whether to flatten embeddings.</li>
+<li><code>features</code> (<code>list</code>): Feature list for lookup. Request sequences with <code>pooling="concat"</code>
+separately from sparse, pooled and dense features.</li>
+<li><code>squeeze_dim</code> (<code>bool, default False</code>): Flatten each embedding before concatenating. This allows different
+embedding widths and appends dense values after the embeddings.</li>
 </ul>
 </li>
 <li><strong>Output</strong>
 <ul>
-<li>Dense only: <code>(B, num_dense)</code>.</li>
-<li>Sparse: <code>(B, num_features, embed_dim)</code> or flattened.</li>
-<li>Sequence: same as sparse or <code>(B, num_seq, L, embed_dim)</code> when <code>pooling="concat"</code>.</li>
-<li>Mixed: flattened sparse plus dense when <code>squeeze_dim=True</code>.</li>
+<li>Flattened: <code>(B, total_dim)</code>, including dense-only inputs.</li>
+<li>Sparse and mean/sum pooled: <code>(B, num_features, embed_dim)</code> with a common width.</li>
+<li>Unpooled sequences: <code>(B, num_seq, L, embed_dim)</code> with a common length and width.</li>
 </ul>
 </li>
 </ul>
@@ -196,6 +197,11 @@ sparse/dense values shape <code>(B,)</code>.</li>
 <p>Input: <code>(B, input_dim)</code>
 Output: <code>(B, 1)</code></p>
 <h5 id="lr-forward"><a class="blume-heading-anchor" href="#lr-forward"><code>LR.forward</code></a></h5>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="featurelinear"><a class="blume-heading-anchor" href="#featurelinear"><code>FeatureLinear</code></a></h4>
+<p>First-order linear layer with independent weights for categorical IDs and dense values.</p>
+<h5 id="featurelinear-forward"><a class="blume-heading-anchor" href="#featurelinear-forward"><code>FeatureLinear.forward</code></a></h5>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
 <p>No docstring provided.</p>
 <h4 id="concatpooling"><a class="blume-heading-anchor" href="#concatpooling"><code>ConcatPooling</code></a></h4>
@@ -1498,6 +1504,29 @@ It’s a DSSM match model trained by hinge loss on pair-wise samples.</p>
 <h6 id="dssm-item-tower-1"><a class="blume-heading-anchor" href="#dssm-item-tower-1"><code>DSSM.item_tower</code></a></h6>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">item_tower(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
 <p>No docstring provided.</p>
+<h4 id="fm-1"><a class="blume-heading-anchor" href="#fm-1"><code>fm</code></a></h4>
+<p>Module: <code>torch_rechub.models.matching.fm</code></p>
+<h5 id="fm-2"><a class="blume-heading-anchor" href="#fm-2"><code>FM</code></a></h5>
+<p>Two-tower FM model for retrieval (DeepMatch variant).</p>
+<p>Each tower sums its field embeddings and applies L2 normalization, scoring
+user-item pairs by cosine similarity.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>user_features</code> (<code>list[Feature Class]</code>): training by the user tower module.</li>
+<li><code>item_features</code> (<code>list[Feature Class]</code>): training by the item tower module.</li>
+<li><code>temperature</code> (<code>float</code>): positive temperature for MatchTrainer’s full-batch
+in-batch cross entropy, default to 0.05. The point-wise forward path
+returns sigmoid(cosine_similarity) without temperature scaling.</li>
+</ul>
+<h6 id="fm-forward-1"><a class="blume-heading-anchor" href="#fm-forward-1"><code>FM.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h6 id="fm-user-tower"><a class="blume-heading-anchor" href="#fm-user-tower"><code>FM.user_tower</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">user_tower(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h6 id="fm-item-tower"><a class="blume-heading-anchor" href="#fm-item-tower"><code>FM.item_tower</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">item_tower(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
 <h4 id="gru4rec"><a class="blume-heading-anchor" href="#gru4rec"><code>gru4rec</code></a></h4>
 <p>Module: <code>torch_rechub.models.matching.gru4rec</code></p>
 <h5 id="gru4rec-1"><a class="blume-heading-anchor" href="#gru4rec-1"><code>GRU4Rec</code></a></h5>
@@ -2068,6 +2097,72 @@ activation is fixed to “dice” as in the paper.</li>
 <h6 id="fibinet-forward"><a class="blume-heading-anchor" href="#fibinet-forward"><code>FiBiNet.forward</code></a></h6>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
 <p>No docstring provided.</p>
+<h4 id="fnn"><a class="blume-heading-anchor" href="#fnn"><code>fnn</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.fnn</code></p>
+<h5 id="fnn-1"><a class="blume-heading-anchor" href="#fnn-1"><code>FNN</code></a></h5>
+<p>Factorization-machine supported Neural Network.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>features</code> (<code>list[Feature Class]</code>): input features fed through the embedding layer into the MLP.
+To warm-start from a trained FM, pass <code>Pretrained(..., freeze=False)</code> on sparse features.</li>
+<li><code>mlp_params</code> (<code>dict</code>): the params of the MLP module, keys include:<code>{"dims":list, "activation":str, "dropout":float, "output_layer":bool</code>}.
+<code>activation</code> defaults to <code>"tanh"</code> following the original paper.</li>
+</ul>
+<h6 id="fnn-forward"><a class="blume-heading-anchor" href="#fnn-forward"><code>FNN.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="mlr"><a class="blume-heading-anchor" href="#mlr"><code>mlr</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.mlr</code></p>
+<h5 id="mlr-1"><a class="blume-heading-anchor" href="#mlr-1"><code>MLR</code></a></h5>
+<p>Mixed Logistic Regression Model (LS-PLM).</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>features</code> (<code>list[Feature Class]</code>): training by the region gate and linear experts.</li>
+<li><code>region_num</code> (<code>int</code>): number of piece-wise linear regions, default to 4.</li>
+</ul>
+<h6 id="mlr-forward"><a class="blume-heading-anchor" href="#mlr-forward"><code>MLR.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="ncf"><a class="blume-heading-anchor" href="#ncf"><code>ncf</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.ncf</code></p>
+<h5 id="ncf-1"><a class="blume-heading-anchor" href="#ncf-1"><code>NCF</code></a></h5>
+<p>Neural Collaborative Filtering (NeuMF) Model.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>user_features</code> (<code>list[Feature Class]</code>): user-side features, typically <code>user_id</code>.</li>
+<li><code>item_features</code> (<code>list[Feature Class]</code>): item-side features, typically <code>item_id</code> (same total embed_dim as <code>user_features</code>).</li>
+<li><code>mlp_params</code> (<code>dict</code>): the params of the MLP tower, keys include:<code>{"dims":list, "activation":str, "dropout":float</code>}.</li>
+</ul>
+<h6 id="ncf-forward"><a class="blume-heading-anchor" href="#ncf-forward"><code>NCF.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="nfm"><a class="blume-heading-anchor" href="#nfm"><code>nfm</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.nfm</code></p>
+<h5 id="nfm-1"><a class="blume-heading-anchor" href="#nfm-1"><code>NFM</code></a></h5>
+<p>Neural Factorization Machine Model.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>sparse_features</code> (<code>list[Feature Class]</code>): categorical features with the same <code>embed_dim</code> (at least 2 fields).</li>
+<li><code>dense_features</code> (<code>list[Feature Class]</code>): numeric <code>DenseFeature</code> fields (pass <code>[]</code> for sparse-only inputs).</li>
+<li><code>mlp_params</code> (<code>dict</code>): the params of the last MLP module, keys include:<code>{"dims":list, "activation":str, "dropout":float, "output_layer":bool</code>}.</li>
+<li><code>bi_dropout</code> (<code>float</code>): dropout rate after the Bi-Interaction pooling layer, default to 0.0.</li>
+</ul>
+<h6 id="nfm-forward"><a class="blume-heading-anchor" href="#nfm-forward"><code>NFM.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="pnn"><a class="blume-heading-anchor" href="#pnn"><code>pnn</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.pnn</code></p>
+<h5 id="pnn-1"><a class="blume-heading-anchor" href="#pnn-1"><code>PNN</code></a></h5>
+<p>Inner-product based Neural Network (IPNN) Model.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>sparse_features</code> (<code>list[Feature Class]</code>): categorical features with the same <code>embed_dim</code> (at least 2 fields).</li>
+<li><code>dense_features</code> (<code>list[Feature Class]</code>): numeric <code>DenseFeature</code> fields (pass <code>[]</code> for sparse-only inputs).</li>
+<li><code>mlp_params</code> (<code>dict</code>): the params of the last MLP module, keys include:<code>{"dims":list, "activation":str, "dropout":float, "output_layer":bool</code>}.</li>
+</ul>
+<h6 id="pnn-forward"><a class="blume-heading-anchor" href="#pnn-forward"><code>PNN.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
 <h4 id="widedeep"><a class="blume-heading-anchor" href="#widedeep"><code>widedeep</code></a></h4>
 <p>Module: <code>torch_rechub.models.ranking.widedeep</code></p>
 <h5 id="widedeep-1"><a class="blume-heading-anchor" href="#widedeep-1"><code>WideDeep</code></a></h5>
@@ -2079,6 +2174,21 @@ activation is fixed to “dice” as in the paper.</li>
 <li><code>mlp_params</code> (<code>dict</code>): the params of the last MLP module, keys include:<code>{"dims":list, "activation":str, "dropout":float, "output_layer":bool</code>}</li>
 </ul>
 <h6 id="widedeep-forward"><a class="blume-heading-anchor" href="#widedeep-forward"><code>WideDeep.forward</code></a></h6>
+<pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
+<p>No docstring provided.</p>
+<h4 id="xdeepfm"><a class="blume-heading-anchor" href="#xdeepfm"><code>xdeepfm</code></a></h4>
+<p>Module: <code>torch_rechub.models.ranking.xdeepfm</code></p>
+<h5 id="xdeepfm-1"><a class="blume-heading-anchor" href="#xdeepfm-1"><code>xDeepFM</code></a></h5>
+<p>eXtreme Deep Factorization Machine Model.</p>
+<p><strong>Parameters</strong></p>
+<ul>
+<li><code>sparse_features</code> (<code>list[Feature Class]</code>): categorical features with the same <code>embed_dim</code>.</li>
+<li><code>dense_features</code> (<code>list[Feature Class]</code>): numeric <code>DenseFeature</code> fields (pass <code>[]</code> for sparse-only inputs).</li>
+<li><code>mlp_params</code> (<code>dict</code>): the params of the last MLP module, keys include:<code>{"dims":list, "activation":str, "dropout":float, "output_layer":bool</code>}.</li>
+<li><code>cin_size</code> (<code>list or tuple</code>): output channel widths for CIN layers, default to <code>(16, 16)</code>.</li>
+<li><code>split_half</code> (<code>bool</code>): whether to split non-final CIN channels in half, default to <code>True</code>.</li>
+</ul>
+<h6 id="xdeepfm-forward"><a class="blume-heading-anchor" href="#xdeepfm-forward"><code>xDeepFM.forward</code></a></h6>
 <pre class="astro-code astro-code-themes github-light github-dark" style="--shiki-light:#24292e;--shiki-dark:#e1e4e8;--shiki-light-bg:#fff;--shiki-dark-bg:#24292e; overflow-x: auto;" tabindex="0" data-language="python" data-icon="python"><code><span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">forward(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF">self</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8">, x)</span></span></code></pre>
 <p>No docstring provided.</p>
 <h2 id="serving"><a class="blume-heading-anchor" href="#serving"><code>serving/</code></a></h2>

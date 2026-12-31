@@ -31,6 +31,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.0] - 2026-12-31
+
+<!-- Release notes generated using configuration in .github/release.yml at main -->
+
+## What's Changed
+### 🔄 其他变更 / Other Changes
+* feat(embedding): support mixed embedding dimensions and validate concat sequences by @wilkinszhang in https://github.com/datawhalechina/torch-rechub/pull/309
+* fix(matching): 修复短交互序列无法生成训练集和测试集的问题 by @mofree in https://github.com/datawhalechina/torch-rechub/pull/310
+* Add FM retrieval and six ranking models by @1985312383 in https://github.com/datawhalechina/torch-rechub/pull/315
+
+## New Contributors
+* @wilkinszhang made their first contribution in https://github.com/datawhalechina/torch-rechub/pull/309
+* @mofree made their first contribution in https://github.com/datawhalechina/torch-rechub/pull/310
+
+**Full Changelog**: https://github.com/datawhalechina/torch-rechub/compare/v1.0.1...v1.1.0
+
 ## [1.0.1] - 2026-12-10
 
 <!-- Release notes generated using configuration in .github/release.yml at main -->
